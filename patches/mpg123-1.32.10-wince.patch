@@ -1,0 +1,127 @@
+diff --git a/configure b/configure
+index 743fcba..7d0ef06 100755
+--- a/configure
++++ b/configure
+@@ -20915,7 +20915,10 @@ printf "%s\n" "#define WANT_WIN32_UNICODE 1" >>confdefs.h
+ printf %s "checking if we want Unicode File Open for Win32... " >&6; }
+   if test "x$win32_unicode" = xenabled; then
+             oldlibs=$LIBS
+-    LIBS="$LIBS -lshlwapi"
++    case $host in
++    *-mingw32ce* | *-wince*) ;; # no shlwapi on Windows CE
++    *) LIBS="$LIBS -lshlwapi" ;;
++    esac
+     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+ printf "%s\n" "yes" >&6; }
+     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking if Unicode functions working" >&5
+@@ -20924,13 +20927,11 @@ printf %s "checking if Unicode functions working... " >&6; }
+ /* end confdefs.h.  */
+ 
+       #include <windows.h>
+-      #include <shlwapi.h>
+       #include <stdlib.h>
+       int main()
+       {
+         MultiByteToWideChar (0, 0, NULL, 0, NULL, 0);
+         WideCharToMultiByte (0, 0, NULL, 0, NULL, 0, NULL, NULL);
+-        PathCombineW(0,0,0);
+         return 0;
+       }
+ 
+@@ -20950,13 +20951,11 @@ rm -f core conftest.err conftest.$ac_objext conftest.beam \
+         #define WINVER 0x501
+         #define _WIN32_WINNT 0x501
+         #include <windows.h>
+-        #include <shlwapi.h>
+         #include <stdlib.h>
+         int main()
+         {
+           MultiByteToWideChar (0, 0, NULL, 0, NULL, 0);
+           WideCharToMultiByte (0, 0, NULL, 0, NULL, 0, NULL, NULL);
+-          PathCombineW(0,0,0);
+           return 0;
+         }
+ 
+@@ -20973,7 +20972,10 @@ rm -f core conftest.err conftest.$ac_objext conftest.beam \
+     fi
+     LIBS=$oldlibs
+     if test "x$win32_wide_working" = xyes; then
+-      COMPAT_LIBS="-lshlwapi $COMPAT_LIBS"
++      case $host in
++      *-mingw32ce* | *-wince*) ;; # no shlwapi on Windows CE
++      *) COMPAT_LIBS="-lshlwapi $COMPAT_LIBS" ;;
++      esac
+       { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+ printf "%s\n" "yes" >&6; }
+ 
+diff --git a/configure.ac b/configure.ac
+index 173881e..bd17233 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -2583,7 +2583,10 @@ if test "x$win32_specific_codes" = xenabled; then
+     dnl We need to include the header for PathCombineW checking as
+     dnl the actual symbol has a very funny name.
+     oldlibs=$LIBS
+-    LIBS="$LIBS -lshlwapi"
++    case $host in
++    *-mingw32ce* | *-wince*) ;; # no shlwapi on Windows CE
++    *) LIBS="$LIBS -lshlwapi" ;;
++    esac
+     AC_MSG_RESULT([yes])
+     AC_MSG_CHECKING([if Unicode functions working])
+     AC_LINK_IFELSE([AC_LANG_SOURCE([
+@@ -2616,7 +2619,10 @@ if test "x$win32_specific_codes" = xenabled; then
+     fi
+     LIBS=$oldlibs
+     if test "x$win32_wide_working" = xyes; then
+-      COMPAT_LIBS="-lshlwapi $COMPAT_LIBS"
++      case $host in
++      *-mingw32ce* | *-wince*) ;; # no shlwapi on Windows CE
++      *) COMPAT_LIBS="-lshlwapi $COMPAT_LIBS" ;;
++      esac
+       AC_MSG_RESULT([yes])
+       AC_DEFINE([WANT_WIN32_UNICODE], [1], [ Define to use Unicode for Windows ])
+     else
+diff --git a/src/compat/compat.c b/src/compat/compat.c
+index 09983ca..e170632 100644
+--- a/src/compat/compat.c
++++ b/src/compat/compat.c
+@@ -211,6 +211,30 @@ char* INT123_compat_catpath(const char *prefix, const char* path)
+ 	if((prefix && !wprefix) || (path && !wpath))
+ 		goto catpath_end;
+ 
++#ifdef UNDER_CE
++	/* Windows CE has neither shlwapi's PathCombineW nor kernelbase;
++	   combine the paths by hand.  */
++	locwret = LocalAlloc(LPTR, sizeof(wchar_t)*MAX_PATH);
++	if(locwret)
++	{
++		locwret[0] = 0;
++		if( wprefix && wprefix[0] && wpath && wpath[0] != L'\\' )
++		{
++			size_t l;
++			wcsncpy(locwret, wprefix, MAX_PATH-1);
++			l = wcslen(locwret);
++			if(l && locwret[l-1] != L'\\' && l < MAX_PATH-1)
++			{
++				locwret[l++] = L'\\';
++				locwret[l] = 0;
++			}
++			if(wpath)
++				wcsncat(locwret, wpath, MAX_PATH-1-l);
++		}
++		else if(wpath)
++			wcsncpy(locwret, wpath, MAX_PATH-1);
++	}
++#else
+ 	/* Again: I presume this whole fun is to get at PathAllocCombine
+ 	   even when pathcch.h is not available (like in MinGW32). */
+ 	if( (pathcch = GetModuleHandleA("kernelbase")) )
+@@ -228,6 +252,7 @@ char* INT123_compat_catpath(const char *prefix, const char* path)
+ 		if(locwret)
+ 			PathCombineW(locwret, wprefix, wpath);
+ 	}
++#endif
+ 	ret = w2upath(locwret);
+ 
+ catpath_end:

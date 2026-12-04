@@ -1,0 +1,293 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1983,7 +1983,13 @@
+ 
+   # Libraries for Win32 native and MinGW
+   if(NOT WINDOWS_STORE)
+-    list(APPEND EXTRA_LIBS kernel32 user32 gdi32 winmm imm32 ole32 oleaut32 version uuid advapi32 setupapi shell32)
++    if(WINCE)
++      # Windows CE: everything lives in coredll (implicitly linked);
++      # COM and the multimedia timers have their own import libraries.
++      list(APPEND EXTRA_LIBS ole32 oleaut32 mmtimer wincehelper)
++    else()
++      list(APPEND EXTRA_LIBS kernel32 user32 gdi32 winmm imm32 ole32 oleaut32 version uuid advapi32 setupapi shell32)
++    endif()
+   endif()
+ 
+   if(WINDOWS_STORE)
+@@ -3401,7 +3407,9 @@
+   )
+   target_include_directories(SDL2main PUBLIC "$<BUILD_INTERFACE:${SDL2_BINARY_DIR}/include>" $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/SDL2>)
+   if (WIN32)
+-    target_link_libraries(SDL2main PRIVATE shell32)
++    if(NOT WINCE)
++      target_link_libraries(SDL2main PRIVATE shell32)
++    endif()
+   endif()
+   if(MINGW OR CYGWIN)
+     if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+diff -ruN a/include/SDL_cpuinfo.h b/include/SDL_cpuinfo.h
+--- a/include/SDL_cpuinfo.h
++++ b/include/SDL_cpuinfo.h
+@@ -89,7 +89,7 @@
+ #    include <arm_neon.h>
+ #  elif defined(__WINDOWS__) || defined(__WINRT__) || defined(__GDK__)
+ /* Visual Studio doesn't define __ARM_ARCH, but _M_ARM (if set, always 7), and _M_ARM64 (if set, always 1). */
+-#    if defined(_M_ARM)
++#    if defined(_M_ARM) && !defined(UNDER_CE) /* mingw32ce defines _M_ARM too (ARMv4, no NEON) */
+ #      include <armintr.h>
+ #      include <arm_neon.h>
+ #      define __ARM_NEON 1 /* Set __ARM_NEON so that it can be used elsewhere, at compile time */
+diff -ruN a/src/main/windows/SDL_windows_main.c b/src/main/windows/SDL_windows_main.c
+--- a/src/main/windows/SDL_windows_main.c
++++ b/src/main/windows/SDL_windows_main.c
+@@ -42,7 +42,37 @@
+     char **argv;
+     int i, argc, result;
+ 
++#ifdef UNDER_CE
++    {
++        /* On Windows CE GetCommandLineW() holds only the arguments, without
++           the program name, so the first real argument would be swallowed
++           as argv[0]. Prepend the module path. */
++        WCHAR modpath[MAX_PATH];
++        LPCWSTR args = GetCommandLineW();
++        size_t n;
++        LPWSTR full;
++        DWORD mlen = GetModuleFileNameW(NULL, modpath, MAX_PATH);
++        if (mlen == 0 || mlen >= MAX_PATH) {
++            wcscpy(modpath, L"SDL_app");
++        }
++        if (!args) {
++            args = L"";
++        }
++        n = wcslen(modpath) + wcslen(args) + 4;
++        full = (LPWSTR)HeapAlloc(GetProcessHeap(), 0, n * sizeof(WCHAR));
++        if (!full) {
++            return OutOfMemory();
++        }
++        wcscpy(full, L"\"");
++        wcscat(full, modpath);
++        wcscat(full, L"\" ");
++        wcscat(full, args);
++        argvw = CommandLineToArgvW(full, &argc);
++        HeapFree(GetProcessHeap(), 0, full);
++    }
++#else
+     argvw = CommandLineToArgvW(GetCommandLineW(), &argc);
++#endif
+     if (!argvw) {
+         return OutOfMemory();
+     }
+@@ -104,7 +134,11 @@
+ 
+ /* This is where execution begins [windowed apps] */
+ int WINAPI MINGW32_FORCEALIGN
++#ifdef _WIN32_WCE
++WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR szCmdLine, int sw) /* NOLINT(readability-inconsistent-declaration-parameter-name) */
++#else
+ WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR szCmdLine, int sw) /* NOLINT(readability-inconsistent-declaration-parameter-name) */
++#endif
+ {
+     return main_getcmdline();
+ }
+diff -ruN a/src/video/windows/SDL_windowsevents.c b/src/video/windows/SDL_windowsevents.c
+--- a/src/video/windows/SDL_windowsevents.c
++++ b/src/video/windows/SDL_windowsevents.c
+@@ -242,12 +242,80 @@
+     }
+ }
+ 
++#ifdef UNDER_CE
++/* Windows CE keyboard drivers usually leave the hardware scancode in lParam
++   empty (or OEM specific), so translate the virtual key instead. */
++static SDL_Scancode WINCE_VKeyToScancode(WPARAM vkey)
++{
++    if (vkey >= 'A' && vkey <= 'Z') {
++        return (SDL_Scancode)(SDL_SCANCODE_A + (vkey - 'A'));
++    }
++    if (vkey >= '1' && vkey <= '9') {
++        return (SDL_Scancode)(SDL_SCANCODE_1 + (vkey - '1'));
++    }
++    if (vkey >= VK_F1 && vkey <= VK_F12) {
++        return (SDL_Scancode)(SDL_SCANCODE_F1 + (vkey - VK_F1));
++    }
++    if (vkey >= VK_NUMPAD1 && vkey <= VK_NUMPAD9) {
++        return (SDL_Scancode)(SDL_SCANCODE_KP_1 + (vkey - VK_NUMPAD1));
++    }
++    switch (vkey) {
++    case '0': return SDL_SCANCODE_0;
++    case VK_NUMPAD0: return SDL_SCANCODE_KP_0;
++    case VK_RETURN: return SDL_SCANCODE_RETURN;
++    case VK_ESCAPE: return SDL_SCANCODE_ESCAPE;
++    case VK_SPACE: return SDL_SCANCODE_SPACE;
++    case VK_TAB: return SDL_SCANCODE_TAB;
++    case VK_BACK: return SDL_SCANCODE_BACKSPACE;
++    case VK_SHIFT: case VK_LSHIFT: return SDL_SCANCODE_LSHIFT;
++    case VK_RSHIFT: return SDL_SCANCODE_RSHIFT;
++    case VK_CONTROL: case VK_LCONTROL: return SDL_SCANCODE_LCTRL;
++    case VK_RCONTROL: return SDL_SCANCODE_RCTRL;
++    case VK_MENU: case VK_LMENU: return SDL_SCANCODE_LALT;
++    case VK_RMENU: return SDL_SCANCODE_RALT;
++    case VK_LEFT: return SDL_SCANCODE_LEFT;
++    case VK_UP: return SDL_SCANCODE_UP;
++    case VK_RIGHT: return SDL_SCANCODE_RIGHT;
++    case VK_DOWN: return SDL_SCANCODE_DOWN;
++    case VK_PRIOR: return SDL_SCANCODE_PAGEUP;
++    case VK_NEXT: return SDL_SCANCODE_PAGEDOWN;
++    case VK_HOME: return SDL_SCANCODE_HOME;
++    case VK_END: return SDL_SCANCODE_END;
++    case VK_INSERT: return SDL_SCANCODE_INSERT;
++    case VK_DELETE: return SDL_SCANCODE_DELETE;
++    case VK_MULTIPLY: return SDL_SCANCODE_KP_MULTIPLY;
++    case VK_ADD: return SDL_SCANCODE_KP_PLUS;
++    case VK_SUBTRACT: return SDL_SCANCODE_KP_MINUS;
++    case VK_DECIMAL: return SDL_SCANCODE_KP_PERIOD;
++    case VK_DIVIDE: return SDL_SCANCODE_KP_DIVIDE;
++    case 0xBA: return SDL_SCANCODE_SEMICOLON;
++    case 0xBB: return SDL_SCANCODE_EQUALS;
++    case 0xBC: return SDL_SCANCODE_COMMA;
++    case 0xBD: return SDL_SCANCODE_MINUS;
++    case 0xBE: return SDL_SCANCODE_PERIOD;
++    case 0xBF: return SDL_SCANCODE_SLASH;
++    case 0xC0: return SDL_SCANCODE_GRAVE;
++    case 0xDB: return SDL_SCANCODE_LEFTBRACKET;
++    case 0xDC: return SDL_SCANCODE_BACKSLASH;
++    case 0xDD: return SDL_SCANCODE_RIGHTBRACKET;
++    case 0xDE: return SDL_SCANCODE_APOSTROPHE;
++    default: return SDL_SCANCODE_UNKNOWN;
++    }
++}
++#endif
++
+ static SDL_Scancode WindowsScanCodeToSDLScanCode(LPARAM lParam, WPARAM wParam)
+ {
+     SDL_Scancode code;
+     int nScanCode = (lParam >> 16) & 0xFF;
+     SDL_bool bIsExtended = (lParam & (1 << 24)) != 0;
+ 
++#ifdef UNDER_CE
++    code = WINCE_VKeyToScancode(wParam);
++    if (code != SDL_SCANCODE_UNKNOWN) {
++        return code;
++    }
++#endif
+     code = VKeytoScancode(wParam);
+ 
+     if (code == SDL_SCANCODE_UNKNOWN && nScanCode <= 127) {
+@@ -784,6 +852,15 @@
+     }
+ #endif
+ 
++#ifdef UNDER_CE
++    /* A tap on the window does not reliably take the keyboard focus away
++       from the taskbar/launcher on Windows CE; take it explicitly. */
++    if (msg == WM_LBUTTONDOWN && GetFocus() != hwnd) {
++        SetForegroundWindow(hwnd);
++        SetFocus(hwnd);
++    }
++#endif
++
+     switch (msg) {
+ 
+     case WM_SHOWWINDOW:
+@@ -2079,8 +2156,10 @@
+             wcex.hIconSm = LoadIcon(SDL_Instance, MAKEINTRESOURCE(SDL_atoi(hint)));
+         }
+     } else {
++#ifndef UNDER_CE /* no EnumResourceNames on Windows CE */
+         /* Use the first icon as a default icon, like in the Explorer. */
+         EnumResourceNames(SDL_Instance, RT_GROUP_ICON, WIN_ResourceNameCallback, (LONG_PTR)&wcex);
++#endif
+     }
+ #endif /*!defined(__XBOXONE__) && !defined(__XBOXSERIES__)*/
+ 
+diff -ruN a/src/video/windows/SDL_windowsvideo.c b/src/video/windows/SDL_windowsvideo.c
+--- a/src/video/windows/SDL_windowsvideo.c
++++ b/src/video/windows/SDL_windowsvideo.c
+@@ -471,7 +471,7 @@
+ #endif
+ }
+ 
+-#if !defined(__XBOXONE__) && !defined(__XBOXSERIES__)
++#if !defined(__XBOXONE__) && !defined(__XBOXSERIES__) && !defined(UNDER_CE)
+ #define D3D_DEBUG_INFO
+ #include <d3d9.h>
+ 
+@@ -571,7 +571,17 @@
+         return adapterIndex;
+     }
+ }
+-#endif /* !defined(__XBOXONE__) && !defined(__XBOXSERIES__) */
++#endif /* !defined(__XBOXONE__) && !defined(__XBOXSERIES__) && !defined(UNDER_CE) */
++
++#ifdef UNDER_CE
++/* Windows CE has no Direct3D 9. */
++int SDL_Direct3D9GetAdapterIndex(int displayIndex)
++{
++    (void)displayIndex;
++    SDL_SetError("Direct3D is not available on Windows CE");
++    return 0; /* D3DADAPTER_DEFAULT */
++}
++#endif
+ 
+ #if HAVE_DXGI_H
+ #define CINTERFACE
+diff -ruN a/src/video/windows/SDL_windowswindow.c b/src/video/windows/SDL_windowswindow.c
+--- a/src/video/windows/SDL_windowswindow.c
++++ b/src/video/windows/SDL_windowswindow.c
+@@ -340,6 +340,18 @@
+     /* Set up the window proc function */
+ #ifdef GWLP_WNDPROC
+     data->wndproc = (WNDPROC)GetWindowLongPtr(hwnd, GWLP_WNDPROC);
++#ifdef UNDER_CE
++    /* Windows CE 5 and earlier return the window procedure as a slot-mapped
++       pointer (process slot base | address), so it never compares equal to
++       WIN_WindowProc; SDL would then chain to itself through CallWindowProc
++       forever (stack overflow on the first message). Compare the
++       slot-relative part instead. */
++    if (data->wndproc &&
++        ((((UINT_PTR)data->wndproc ^ (UINT_PTR)WIN_WindowProc) & 0x01FFFFFF) == 0) &&
++        ((UINT_PTR)data->wndproc < 0x80000000)) {
++        data->wndproc = WIN_WindowProc;
++    }
++#endif
+     if (data->wndproc == WIN_WindowProc) {
+         data->wndproc = NULL;
+     } else {
+@@ -347,6 +359,18 @@
+     }
+ #else
+     data->wndproc = (WNDPROC)GetWindowLong(hwnd, GWL_WNDPROC);
++#ifdef UNDER_CE
++    /* Windows CE 5 and earlier return the window procedure as a slot-mapped
++       pointer (process slot base | address), so it never compares equal to
++       WIN_WindowProc; SDL would then chain to itself through CallWindowProc
++       forever (stack overflow on the first message). Compare the
++       slot-relative part instead. */
++    if (data->wndproc &&
++        ((((UINT_PTR)data->wndproc ^ (UINT_PTR)WIN_WindowProc) & 0x01FFFFFF) == 0) &&
++        ((UINT_PTR)data->wndproc < 0x80000000)) {
++        data->wndproc = WIN_WindowProc;
++    }
++#endif
+     if (data->wndproc == WIN_WindowProc) {
+         data->wndproc = NULL;
+     } else {
+@@ -801,6 +825,15 @@
+         nCmdShow = SW_SHOWNOACTIVATE;
+     }
+     ShowWindow(hwnd, nCmdShow);
++#ifdef UNDER_CE
++    /* A newly shown window of a program started from the shell (Run dialog,
++       Explorer) does not get the foreground/keyboard focus on Windows CE,
++       so keys keep going to the taskbar. */
++    if (nCmdShow == SW_SHOW) {
++        SetForegroundWindow(hwnd);
++        SetFocus(hwnd);
++    }
++#endif
+ }
+ 
+ void WIN_HideWindow(_THIS, SDL_Window *window)

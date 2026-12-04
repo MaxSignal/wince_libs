@@ -1,0 +1,1692 @@
+diff --git a/Makefile b/Makefile
+index f70464e..b2f6d05 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,58 +1,60 @@
+ # Makefile for building wincehelper as a static library
+ 
+-# Compiler
++# Toolchain
++CC = arm-mingw32ce-gcc
+ CXX = arm-mingw32ce-g++
+-
+-# Compiler flags
+-CXXFLAGS = -Wall -Wextra -O2 -I/home/cygwin/cegcc/arm-mingw32ce/include -fpermissive -traditional -U__STRICT_ANSI__
+-
+-# Archive tool for creating static libraries
+ AR = arm-mingw32ce-ar
+ ARFLAGS = rcs
+ 
++# Flags
++CXXFLAGS = -Wall -Wextra -O2
++CFLAGS = -Wall -Wextra -O2
++
+ # Output static library
+ TARGET_LIB = libwincehelper.a
+ 
+ # Source files
+-SRC = wincehelper.cpp
++SRC_CPP = wincehelper.cpp
++SRC_C = compat.c w32shim.c w32shim2.c
++OBJ = $(SRC_CPP:.cpp=.o) $(SRC_C:.c=.o)
+ 
+-# Object files
+-OBJ = $(SRC:.cpp=.o)
++# Replacements for the unusable mingwrt-CE headers. They are installed to
++# $(INCDIR)/wincehelper (not over the toolchain's own headers); that
++# directory must come first in the include path (see wincehelper.pc).
++COMPAT_HEADERS = include/errno.h include/locale.h include/signal.h include/direct.h
+ 
+ # Installation directories
+-PREFIX = /home/cygwin/cegcc/arm-mingw32ce
++PREFIX ?= /opt/cegcc/arm-mingw32ce
+ INCDIR = $(PREFIX)/include
+ LIBDIR = $(PREFIX)/lib
+ PKGCONFIGDIR = $(PREFIX)/lib/pkgconfig
+ 
+-# pkg-config file
+ PKGCONFIG_FILE = wincehelper.pc
+ 
+-# Default rule to build the static library
+ all: $(TARGET_LIB)
+ 
+-# Rule to create the static library from the object file
+ $(TARGET_LIB): $(OBJ)
+ 	$(AR) $(ARFLAGS) $(TARGET_LIB) $(OBJ)
+ 
+-# Rule to compile the .cpp file into a .o file
+-%.o: %.c
++%.o: %.cpp
+ 	$(CXX) $(CXXFLAGS) -c $< -o $@
+ 
+-# Install the library, header file, and pkg-config file
++%.o: %.c
++	$(CC) $(CFLAGS) -c $< -o $@
++
+ install: $(TARGET_LIB) $(PKGCONFIG_FILE)
+ 	install -d $(INCDIR)
++	install -d $(INCDIR)/wincehelper
+ 	install -d $(LIBDIR)
+ 	install -d $(PKGCONFIGDIR)
+ 	install -m 644 wincehelper.h $(INCDIR)
++	install -m 644 $(COMPAT_HEADERS) $(INCDIR)/wincehelper
+ 	install -m 644 $(TARGET_LIB) $(LIBDIR)
+ 	install -m 644 $(PKGCONFIG_FILE) $(PKGCONFIGDIR)
+ 
+-# Clean up generated files
+ clean:
+-	rm -f $(OBJ) $(TARGET_LIB)
++	rm -f $(OBJ) $(TARGET_LIB) $(PKGCONFIG_FILE)
+ 
+-# Generate pkg-config file
+ $(PKGCONFIG_FILE):
+ 	echo "prefix=$(PREFIX)" > $(PKGCONFIG_FILE)
+ 	echo "exec_prefix=$(PREFIX)" >> $(PKGCONFIG_FILE)
+@@ -61,8 +63,8 @@ $(PKGCONFIG_FILE):
+ 	echo "" >> $(PKGCONFIG_FILE)
+ 	echo "Name: wincehelper" >> $(PKGCONFIG_FILE)
+ 	echo "Description: Functions which may be useful when porting to WinCE" >> $(PKGCONFIG_FILE)
+-	echo "Version: 1.0.0" >> $(PKGCONFIG_FILE)
++	echo "Version: 1.1.0" >> $(PKGCONFIG_FILE)
+ 	echo "Libs: -L$(PREFIX)/lib -lwincehelper" >> $(PKGCONFIG_FILE)
+-	echo "Cflags: -I$(PREFIX)/include" >> $(PKGCONFIG_FILE)
++	echo "Cflags: -I$(PREFIX)/include/wincehelper -I$(PREFIX)/include" >> $(PKGCONFIG_FILE)
+ 
+-.PHONY: all clean install
+\ No newline at end of file
++.PHONY: all clean install
+diff --git a/compat.c b/compat.c
+new file mode 100644
+index 0000000..c0376db
+--- /dev/null
++++ b/compat.c
+@@ -0,0 +1,270 @@
++/* compat.c -- implementations for the wincehelper compatibility
++   headers (errno.h, locale.h, signal.h, direct.h).
++   Part of wincehelper; same license as wincehelper.  */
++
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdio.h>
++#include <string.h>
++#include "include/errno.h"
++#include "include/locale.h"
++#include "include/signal.h"
++#include "include/direct.h"
++
++/* ---- errno ---------------------------------------------------- */
++
++int errno = 0;
++
++const char *wceh_strerror(int errnum);
++
++/* Provide strerror(); neither coredll nor mingwex-CE has it.  */
++char *strerror(int errnum)
++{
++    return (char *)wceh_strerror(errnum);
++}
++
++const char *wceh_strerror(int errnum)
++{
++    switch (errnum) {
++    case 0:            return "No error";
++    case EPERM:        return "Operation not permitted";
++    case ENOENT:       return "No such file or directory";
++    case ESRCH:        return "No such process";
++    case EINTR:        return "Interrupted function call";
++    case EIO:          return "Input/output error";
++    case ENXIO:        return "No such device or address";
++    case E2BIG:        return "Argument list too long";
++    case ENOEXEC:      return "Exec format error";
++    case EBADF:        return "Bad file descriptor";
++    case ECHILD:       return "No child processes";
++    case EAGAIN:       return "Resource temporarily unavailable";
++    case ENOMEM:       return "Not enough memory";
++    case EACCES:       return "Permission denied";
++    case EFAULT:       return "Bad address";
++    case EBUSY:        return "Device or resource busy";
++    case EEXIST:       return "File exists";
++    case EXDEV:        return "Improper link";
++    case ENODEV:       return "No such device";
++    case ENOTDIR:      return "Not a directory";
++    case EISDIR:       return "Is a directory";
++    case EINVAL:       return "Invalid argument";
++    case ENFILE:       return "Too many open files in system";
++    case EMFILE:       return "Too many open files";
++    case ENOTTY:       return "Inappropriate I/O control operation";
++    case EFBIG:        return "File too large";
++    case ENOSPC:       return "No space left on device";
++    case ESPIPE:       return "Invalid seek";
++    case EROFS:        return "Read-only file system";
++    case EMLINK:       return "Too many links";
++    case EPIPE:        return "Broken pipe";
++    case EDOM:         return "Domain error";
++    case ERANGE:       return "Result too large";
++    case EDEADLK:      return "Resource deadlock avoided";
++    case ENAMETOOLONG: return "Filename too long";
++    case ENOLCK:       return "No locks available";
++    case ENOSYS:       return "Function not implemented";
++    case ENOTEMPTY:    return "Directory not empty";
++    case EILSEQ:       return "Illegal byte sequence";
++    default:           return "Unknown error";
++    }
++}
++
++/* perror() -- missing from the CE CRT.  */
++int fprintf(FILE *, const char *, ...);
++void perror(const char *s)
++{
++    if (s && *s)
++        fprintf(stderr, "%s: %s\n", s, wceh_strerror(errno));
++    else
++        fprintf(stderr, "%s\n", wceh_strerror(errno));
++}
++
++/* ---- locale ---------------------------------------------------- */
++
++static char wceh_decimal_point[] = ".";
++static char wceh_empty[] = "";
++static char wceh_c_locale_name[] = "C";
++
++static struct lconv wceh_c_lconv = {
++    wceh_decimal_point,   /* decimal_point */
++    wceh_empty,           /* thousands_sep */
++    wceh_empty,           /* grouping */
++    wceh_empty,           /* int_curr_symbol */
++    wceh_empty,           /* currency_symbol */
++    wceh_empty,           /* mon_decimal_point */
++    wceh_empty,           /* mon_thousands_sep */
++    wceh_empty,           /* mon_grouping */
++    wceh_empty,           /* positive_sign */
++    wceh_empty,           /* negative_sign */
++    127, 127, 127, 127, 127, 127, 127, 127
++};
++
++char *setlocale(int category, const char *locale)
++{
++    (void)category;
++    /* Only the "C" locale is supported; query and any request for
++       "" or "C" succeed.  */
++    if (locale == 0 || locale[0] == '\0'
++        || (locale[0] == 'C' && locale[1] == '\0')
++        || (locale[0] == 'P' /* "POSIX" */))
++        return wceh_c_locale_name;
++    return 0;
++}
++
++struct lconv *localeconv(void)
++{
++    return &wceh_c_lconv;
++}
++
++/* ---- signal ---------------------------------------------------- */
++
++static __wceh_sighandler_t wceh_handlers[NSIG];
++
++__wceh_sighandler_t signal(int sig, __wceh_sighandler_t handler)
++{
++    __wceh_sighandler_t old;
++    if (sig < 0 || sig >= NSIG) {
++        errno = EINVAL;
++        return SIG_ERR;
++    }
++    old = wceh_handlers[sig];
++    wceh_handlers[sig] = handler;
++    return old;
++}
++
++int raise(int sig)
++{
++    __wceh_sighandler_t h;
++    if (sig < 0 || sig >= NSIG) {
++        errno = EINVAL;
++        return -1;
++    }
++    h = wceh_handlers[sig];
++    if (h == SIG_IGN)
++        return 0;
++    if (h != SIG_DFL) {
++        wceh_handlers[sig] = SIG_DFL;
++        h(sig);
++        return 0;
++    }
++    /* Default action: terminate for the fatal ones.  */
++    switch (sig) {
++    case SIGINT: case SIGILL: case SIGABRT:
++    case SIGFPE: case SIGSEGV: case SIGTERM:
++        ExitProcess(3);
++    }
++    return 0;
++}
++
++/* ---- direct ---------------------------------------------------- */
++
++/* Windows CE has no current directory; emulate one, initialized to
++   the directory containing the executable (module path), in UTF-8.
++   This is plain C so that C-only programs do not drag in the C++
++   parts of wincehelper (and with them libstdc++).  */
++
++static char wceh_cwd_buf[MAX_PATH * 3 + 1] = "";
++
++static void wceh_cwd_init(void)
++{
++    WCHAR wbuf[MAX_PATH + 1];
++    char *last;
++    if (wceh_cwd_buf[0] != '\0')
++        return;
++    if (GetModuleFileNameW(NULL, wbuf, MAX_PATH + 1) == 0) {
++        wceh_cwd_buf[0] = '\\';
++        wceh_cwd_buf[1] = '\0';
++        return;
++    }
++    WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, wceh_cwd_buf,
++                        (int)sizeof(wceh_cwd_buf), NULL, NULL);
++    last = strrchr(wceh_cwd_buf, '\\');
++    if (last)
++        last[1] = '\0';
++}
++
++const char *wceh_cwd_ptr(void)
++{
++    wceh_cwd_init();
++    return wceh_cwd_buf;
++}
++
++int wceh_cwd_set(const char *dirname)
++{
++    size_t n;
++    if (dirname == NULL || dirname[0] == '\0') {
++        errno = EINVAL;
++        return -1;
++    }
++    n = strlen(dirname);
++    if (n >= sizeof(wceh_cwd_buf)) {
++        errno = ENAMETOOLONG;
++        return -1;
++    }
++    memcpy(wceh_cwd_buf, dirname, n + 1);
++    return 0;
++}
++
++char *getcwd(char *buffer, int maxlen)
++{
++    wceh_cwd_init();
++    if (buffer == NULL || maxlen <= (int)strlen(wceh_cwd_buf)) {
++        errno = ERANGE;
++        return NULL;
++    }
++    strcpy(buffer, wceh_cwd_buf);
++    return buffer;
++}
++
++char *_getcwd(char *buffer, int maxlen)
++{
++    return getcwd(buffer, maxlen);
++}
++
++int chdir(const char *dirname)
++{
++    return wceh_cwd_set(dirname);
++}
++
++int _chdir(const char *dirname)
++{
++    return chdir(dirname);
++}
++
++static int wceh_towide(const char *src, WCHAR *dst, int dstlen)
++{
++    return MultiByteToWideChar(CP_ACP, 0, src, -1, dst, dstlen) > 0;
++}
++
++int _mkdir(const char *dirname)
++{
++    WCHAR w[MAX_PATH];
++    if (!wceh_towide(dirname, w, MAX_PATH)) { errno = EINVAL; return -1; }
++    if (!CreateDirectoryW(w, 0)) {
++        errno = (GetLastError() == ERROR_ALREADY_EXISTS) ? EEXIST : EACCES;
++        return -1;
++    }
++    return 0;
++}
++
++int _rmdir(const char *dirname)
++{
++    WCHAR w[MAX_PATH];
++    if (!wceh_towide(dirname, w, MAX_PATH)) { errno = EINVAL; return -1; }
++    if (!RemoveDirectoryW(w)) { errno = EACCES; return -1; }
++    return 0;
++}
++
++/* remove() -- missing from the CE CRT (ceoldname has rename but not
++   remove).  */
++int remove(const char *path)
++{
++    WCHAR w[MAX_PATH];
++    if (!wceh_towide(path, w, MAX_PATH)) { errno = EINVAL; return -1; }
++    if (DeleteFileW(w))
++        return 0;
++    if (RemoveDirectoryW(w))
++        return 0;
++    errno = EACCES;
++    return -1;
++}
+diff --git a/include/direct.h b/include/direct.h
+new file mode 100644
+index 0000000..90154a3
+--- /dev/null
++++ b/include/direct.h
+@@ -0,0 +1,30 @@
++/* direct.h -- minimal replacement for Windows CE (mingw32ce).
++   Provides the directory functions expected by portable code.
++   Part of wincehelper; same license as wincehelper.  */
++#ifndef _WCEH_DIRECT_H_
++#define _WCEH_DIRECT_H_
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* The mingwrt-CE <io.h> defines always-failing static inline stubs for
++   getcwd()/chdir(); do not clash with them when both are included.
++   The wceh_cwd_* names are always available.  */
++const char *wceh_cwd_ptr(void);
++int wceh_cwd_set(const char *dirname);
++
++#ifndef _IO_H_
++char *getcwd(char *buffer, int maxlen);
++int chdir(const char *dirname);
++#endif
++char *_getcwd(char *buffer, int maxlen);
++int _chdir(const char *dirname);
++int _mkdir(const char *dirname);
++int _rmdir(const char *dirname);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _WCEH_DIRECT_H_ */
+diff --git a/include/errno.h b/include/errno.h
+new file mode 100644
+index 0000000..1e088d6
+--- /dev/null
++++ b/include/errno.h
+@@ -0,0 +1,111 @@
++/* errno.h -- self-contained replacement for Windows CE (mingw32ce).
++   The mingwrt-CE <errno.h> defers to a nonexistent CRT header via
++   #include_next when __COREDLL__ is defined, so it can never be used
++   on CE.  This header shadows it (install into a -I directory that
++   precedes the system include path).
++   Values below 100 follow the classic MinGW errno numbering; values
++   from 100 up follow the MSVC/mingw-w64 numbering.  They match the
++   std::errc values of the cegcc GCC 12 libstdc++ port.
++   Part of wincehelper; same license as wincehelper (CC0 etc.).  */
++#ifndef _WCEH_ERRNO_H_
++#define _WCEH_ERRNO_H_
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++extern int errno;
++
++/* Convenience: the CE CRT headers declare no strerror() anywhere, and
++   much portable code includes only <errno.h> before using it.  */
++char *strerror(int errnum);
++
++#ifdef __cplusplus
++}
++#endif
++
++#define EPERM		1
++#define ENOENT		2
++#define ENOFILE		ENOENT
++#define ESRCH		3
++#define EINTR		4
++#define EIO		5
++#define ENXIO		6
++#define E2BIG		7
++#define ENOEXEC		8
++#define EBADF		9
++#define ECHILD		10
++#define EAGAIN		11
++#define ENOMEM		12
++#define EACCES		13
++#define EFAULT		14
++#define EBUSY		16
++#define EEXIST		17
++#define EXDEV		18
++#define ENODEV		19
++#define ENOTDIR		20
++#define EISDIR		21
++#define EINVAL		22
++#define ENFILE		23
++#define EMFILE		24
++#define ENOTTY		25
++#define EFBIG		27
++#define ENOSPC		28
++#define ESPIPE		29
++#define EROFS		30
++#define EMLINK		31
++#define EPIPE		32
++#define EDOM		33
++#define ERANGE		34
++#define EDEADLK		36
++#define EDEADLOCK	EDEADLK
++#define ENAMETOOLONG	38
++#define ENOLCK		39
++#define ENOSYS		40
++#define ENOTEMPTY	41
++#define EILSEQ		42
++
++/* MSVC/mingw-w64 extended values */
++#define EADDRINUSE	100
++#define EADDRNOTAVAIL	101
++#define EAFNOSUPPORT	102
++#define EALREADY	103
++#define EBADMSG		104
++#define ECANCELED	105
++#define ECONNABORTED	106
++#define ECONNREFUSED	107
++#define ECONNRESET	108
++#define EDESTADDRREQ	109
++#define EHOSTUNREACH	110
++#define EIDRM		111
++#define EINPROGRESS	112
++#define EISCONN		113
++#define ELOOP		114
++#define EMSGSIZE	115
++#define ENETDOWN	116
++#define ENETRESET	117
++#define ENETUNREACH	118
++#define ENOBUFS		119
++#define ENODATA		120
++#define ENOLINK		121
++#define ENOMSG		122
++#define ENOPROTOOPT	123
++#define ENOSR		124
++#define ENOSTR		125
++#define ENOTCONN	126
++#define ENOTRECOVERABLE	127
++#define ENOTSOCK	128
++#define ENOTSUP		129
++#define EOPNOTSUPP	130
++#define EOTHER		131
++#define EOVERFLOW	132
++#define EOWNERDEAD	133
++#define EPROTO		134
++#define EPROTONOSUPPORT	135
++#define EPROTOTYPE	136
++#define ETIME		137
++#define ETIMEDOUT	138
++#define ETXTBSY		139
++#define EWOULDBLOCK	140
++
++#endif /* _WCEH_ERRNO_H_ */
+diff --git a/include/locale.h b/include/locale.h
+new file mode 100644
+index 0000000..39ff78f
+--- /dev/null
++++ b/include/locale.h
+@@ -0,0 +1,51 @@
++/* locale.h -- minimal replacement for Windows CE (mingw32ce).
++   The mingwrt-CE <locale.h> is unusable on CE (include_next trap);
++   this header provides the C89 interface with a fixed "C" locale.
++   Part of wincehelper; same license as wincehelper.  */
++#ifndef _WCEH_LOCALE_H_
++#define _WCEH_LOCALE_H_
++
++#include <stddef.h>  /* NULL */
++
++#define LC_ALL		0
++#define LC_COLLATE	1
++#define LC_CTYPE	2
++#define LC_MONETARY	3
++#define LC_NUMERIC	4
++#define LC_TIME		5
++#define LC_MIN		LC_ALL
++#define LC_MAX		LC_TIME
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct lconv {
++    char *decimal_point;
++    char *thousands_sep;
++    char *grouping;
++    char *int_curr_symbol;
++    char *currency_symbol;
++    char *mon_decimal_point;
++    char *mon_thousands_sep;
++    char *mon_grouping;
++    char *positive_sign;
++    char *negative_sign;
++    char int_frac_digits;
++    char frac_digits;
++    char p_cs_precedes;
++    char p_sep_by_space;
++    char n_cs_precedes;
++    char n_sep_by_space;
++    char p_sign_posn;
++    char n_sign_posn;
++};
++
++char *setlocale(int category, const char *locale);
++struct lconv *localeconv(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _WCEH_LOCALE_H_ */
+diff --git a/include/signal.h b/include/signal.h
+new file mode 100644
+index 0000000..d0d447d
+--- /dev/null
++++ b/include/signal.h
+@@ -0,0 +1,36 @@
++/* signal.h -- minimal replacement for Windows CE (mingw32ce).
++   Windows CE has no signals; signal() succeeds but handlers are
++   never invoked, raise() aborts the process for fatal signals.
++   Part of wincehelper; same license as wincehelper.  */
++#ifndef _WCEH_SIGNAL_H_
++#define _WCEH_SIGNAL_H_
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef int sig_atomic_t;
++typedef void (*__wceh_sighandler_t)(int);
++
++#define SIG_DFL ((__wceh_sighandler_t) 0)
++#define SIG_IGN ((__wceh_sighandler_t) 1)
++#define SIG_ERR ((__wceh_sighandler_t) -1)
++
++#define SIGINT		2
++#define SIGILL		4
++#define SIGTRAP		5
++#define SIGABRT		22
++#define SIGFPE		8
++#define SIGSEGV		11
++#define SIGTERM		15
++#define SIGBREAK	21
++#define NSIG		23
++
++__wceh_sighandler_t signal(int sig, __wceh_sighandler_t handler);
++int raise(int sig);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _WCEH_SIGNAL_H_ */
+diff --git a/w32shim.c b/w32shim.c
+new file mode 100644
+index 0000000..b31367e
+--- /dev/null
++++ b/w32shim.c
+@@ -0,0 +1,603 @@
++/* w32shim.c -- generic Win32 API shims for Windows CE (mingw32ce).
++   Provides small, self-contained implementations of desktop Win32
++   functions that are missing from coredll, so that portable code
++   (SDL2, EasyRPG Player, ...) links without per-project patches.
++   Part of wincehelper; same license as wincehelper.  */
++
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <string.h>
++
++/* <stdlib.h> on CE contains a static inline getenv() stub that would
++   clash with our real implementation; declare what we need by hand. */
++void *malloc(size_t);
++void free(void *);
++
++/* ---- arithmetic ------------------------------------------------ */
++
++int MulDiv(int nNumber, int nNumerator, int nDenominator)
++{
++    __int64 r;
++    if (nDenominator == 0)
++        return -1;
++    r = (__int64)nNumber * nNumerator;
++    /* rounding to nearest, as documented */
++    if ((r < 0) != (nDenominator < 0))
++        r -= nDenominator / 2;
++    else
++        r += nDenominator / 2;
++    return (int)(r / nDenominator);
++}
++
++/* ---- synchronization ------------------------------------------- */
++
++BOOL InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD spin)
++{
++    (void)spin;
++    InitializeCriticalSection(cs);
++    return TRUE;
++}
++
++DWORD WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL alertable)
++{
++    (void)alertable;
++    return WaitForSingleObject(h, ms);
++}
++
++/* ---- files ------------------------------------------------------ */
++
++BOOL GetFileSizeEx(HANDLE h, PLARGE_INTEGER size)
++{
++    DWORD lo, hi = 0;
++    lo = GetFileSize(h, &hi);
++    if (lo == 0xFFFFFFFF && GetLastError() != NO_ERROR)
++        return FALSE;
++    size->u.LowPart = lo;
++    size->u.HighPart = (LONG)hi;
++    return TRUE;
++}
++
++BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER dist,
++                      PLARGE_INTEGER newpos, DWORD method)
++{
++    LONG hi = dist.u.HighPart;
++    DWORD lo = SetFilePointer(h, (LONG)dist.u.LowPart, &hi, method);
++    if (lo == 0xFFFFFFFF && GetLastError() != NO_ERROR)
++        return FALSE;
++    if (newpos) {
++        newpos->u.LowPart = lo;
++        newpos->u.HighPart = hi;
++    }
++    return TRUE;
++}
++
++/* ---- A -> W wrappers -------------------------------------------- */
++
++static WCHAR *shim_a2w(const char *s)
++{
++    int n;
++    WCHAR *w;
++    if (!s)
++        return NULL;
++    n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
++    w = (WCHAR *)LocalAlloc(LMEM_FIXED, n * sizeof(WCHAR));
++    if (w)
++        MultiByteToWideChar(CP_ACP, 0, s, -1, w, n);
++    return w;
++}
++
++int CompareStringA(LCID lcid, DWORD flags,
++                   LPCSTR s1, int n1, LPCSTR s2, int n2)
++{
++    WCHAR *w1 = shim_a2w(s1);
++    WCHAR *w2 = shim_a2w(s2);
++    int r = 0;
++    if (w1 && w2)
++        r = CompareStringW(lcid, flags, w1, n1 < 0 ? -1 : n1,
++                           w2, n2 < 0 ? -1 : n2);
++    LocalFree(w1);
++    LocalFree(w2);
++    return r;
++}
++
++int GetLocaleInfoA(LCID lcid, LCTYPE type, LPSTR data, int cch)
++{
++    WCHAR wbuf[128];
++    int n = GetLocaleInfoW(lcid, type, wbuf, 128);
++    if (n <= 0)
++        return 0;
++    if (cch == 0 || data == NULL)
++        return WideCharToMultiByte(CP_ACP, 0, wbuf, n, NULL, 0, NULL, NULL);
++    return WideCharToMultiByte(CP_ACP, 0, wbuf, n, data, cch, NULL, NULL);
++}
++
++int MessageBoxA(HWND hwnd, LPCSTR text, LPCSTR caption, UINT type)
++{
++    WCHAR *wt = shim_a2w(text);
++    WCHAR *wc = shim_a2w(caption);
++    int r = MessageBoxW(hwnd, wt ? wt : L"", wc ? wc : L"", type);
++    LocalFree(wt);
++    LocalFree(wc);
++    return r;
++}
++
++HMODULE LoadLibraryA(LPCSTR name)
++{
++    WCHAR *w = shim_a2w(name);
++    HMODULE h = w ? LoadLibraryW(w) : NULL;
++    LocalFree(w);
++    return h;
++}
++
++UINT RegisterWindowMessageA(LPCSTR name)
++{
++    WCHAR *w = shim_a2w(name);
++    UINT r = w ? RegisterWindowMessageW(w) : 0;
++    LocalFree(w);
++    return r;
++}
++
++BOOL SystemParametersInfoA(UINT action, UINT param, PVOID pv, UINT ini)
++{
++    /* The string-typed actions are not used by our consumers. */
++    return SystemParametersInfoW(action, param, pv, ini);
++}
++
++#undef GetTextExtentPoint32A
++#undef GetTextExtentPoint32W
++BOOL GetTextExtentPoint32A(HDC dc, LPCSTR s, int n, LPSIZE size)
++{
++    WCHAR wbuf[512];
++    int wn = MultiByteToWideChar(CP_ACP, 0, s, n, wbuf, 512);
++    return GetTextExtentExPointW(dc, wbuf, wn, 0, NULL, NULL, size);
++}
++
++BOOL GetTextExtentPoint32W(HDC dc, LPCWSTR s, int n, LPSIZE size)
++{
++    return GetTextExtentExPointW(dc, s, n, 0, NULL, NULL, size);
++}
++
++/* ---- environment emulation -------------------------------------- */
++/* Windows CE has no environment; emulate a small process-local one so
++   that SDL hints, getenv() users etc. work.  */
++
++#define SHIM_ENV_MAX 64
++
++static struct {
++    char *name;
++    char *value;
++} shim_env[SHIM_ENV_MAX];
++
++static char *shim_strdup(const char *s)
++{
++    size_t n = strlen(s) + 1;
++    char *d = (char *)malloc(n);
++    if (d)
++        memcpy(d, s, n);
++    return d;
++}
++
++static int shim_env_find(const char *name)
++{
++    int i;
++    for (i = 0; i < SHIM_ENV_MAX; i++)
++        if (shim_env[i].name && _stricmp(shim_env[i].name, name) == 0)
++            return i;
++    return -1;
++}
++
++char *getenv(const char *name)
++{
++    int i;
++    if (!name)
++        return NULL;
++    i = shim_env_find(name);
++    return i >= 0 ? shim_env[i].value : NULL;
++}
++
++int setenv(const char *name, const char *value, int overwrite)
++{
++    int i;
++    if (!name || !value)
++        return -1;
++    i = shim_env_find(name);
++    if (i >= 0) {
++        if (!overwrite)
++            return 0;
++        free(shim_env[i].value);
++        shim_env[i].value = shim_strdup(value);
++        return 0;
++    }
++    for (i = 0; i < SHIM_ENV_MAX; i++) {
++        if (!shim_env[i].name) {
++            shim_env[i].name = shim_strdup(name);
++            shim_env[i].value = shim_strdup(value);
++            return 0;
++        }
++    }
++    return -1;
++}
++
++int unsetenv(const char *name)
++{
++    int i = name ? shim_env_find(name) : -1;
++    if (i >= 0) {
++        free(shim_env[i].name);
++        free(shim_env[i].value);
++        shim_env[i].name = NULL;
++        shim_env[i].value = NULL;
++    }
++    return 0;
++}
++
++DWORD GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD size)
++{
++    const char *v = name ? getenv(name) : NULL;
++    DWORD n;
++    if (!v) {
++        SetLastError(ERROR_ENVVAR_NOT_FOUND);
++        return 0;
++    }
++    n = (DWORD)strlen(v);
++    if (buf == NULL || size <= n)
++        return n + 1;
++    memcpy(buf, v, n + 1);
++    return n;
++}
++
++BOOL SetEnvironmentVariableA(LPCSTR name, LPCSTR value)
++{
++    if (!name)
++        return FALSE;
++    if (!value) {
++        unsetenv(name);
++        return TRUE;
++    }
++    return setenv(name, value, 1) == 0;
++}
++
++DWORD GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD size)
++{
++    char aname[128];
++    char abuf[512];
++    DWORD n;
++    if (!name)
++        return 0;
++    WideCharToMultiByte(CP_ACP, 0, name, -1, aname, sizeof(aname), NULL, NULL);
++    n = GetEnvironmentVariableA(aname, abuf, sizeof(abuf));
++    if (n == 0 || n >= sizeof(abuf))
++        return 0;
++    n = (DWORD)MultiByteToWideChar(CP_ACP, 0, abuf, -1, NULL, 0); /* incl NUL */
++    if (buf == NULL || size < n)
++        return n;
++    MultiByteToWideChar(CP_ACP, 0, abuf, -1, buf, size);
++    return n - 1;
++}
++
++BOOL SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value)
++{
++    char aname[128];
++    char avalue[512];
++    if (!name)
++        return FALSE;
++    WideCharToMultiByte(CP_ACP, 0, name, -1, aname, sizeof(aname), NULL, NULL);
++    if (!value)
++        return SetEnvironmentVariableA(aname, NULL);
++    WideCharToMultiByte(CP_ACP, 0, value, -1, avalue, sizeof(avalue), NULL, NULL);
++    return SetEnvironmentVariableA(aname, avalue);
++}
++
++/* ---- memory / module / process ----------------------------------- */
++
++typedef struct _SHIM_MEMORYSTATUSEX {
++    DWORD dwLength;
++    DWORD dwMemoryLoad;
++    ULONGLONG ullTotalPhys;
++    ULONGLONG ullAvailPhys;
++    ULONGLONG ullTotalPageFile;
++    ULONGLONG ullAvailPageFile;
++    ULONGLONG ullTotalVirtual;
++    ULONGLONG ullAvailVirtual;
++    ULONGLONG ullAvailExtendedVirtual;
++} SHIM_MEMORYSTATUSEX, *LPSHIM_MEMORYSTATUSEX;
++
++BOOL GlobalMemoryStatusEx(LPSHIM_MEMORYSTATUSEX msx)
++{
++    MEMORYSTATUS ms;
++    ms.dwLength = sizeof(ms);
++    GlobalMemoryStatus(&ms);
++    msx->dwMemoryLoad = ms.dwMemoryLoad;
++    msx->ullTotalPhys = ms.dwTotalPhys;
++    msx->ullAvailPhys = ms.dwAvailPhys;
++    msx->ullTotalPageFile = ms.dwTotalPageFile;
++    msx->ullAvailPageFile = ms.dwAvailPageFile;
++    msx->ullTotalVirtual = ms.dwTotalVirtual;
++    msx->ullAvailVirtual = ms.dwAvailVirtual;
++    msx->ullAvailExtendedVirtual = 0;
++    return TRUE;
++}
++
++BOOL GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *mod)
++{
++    (void)flags;
++    if (!mod)
++        return FALSE;
++    /* Address-based lookup is not supported; return the module of the
++       executable, which is what SDL wants in practice.  */
++    if (flags & 0x00000004 /* GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS */)
++        *mod = GetModuleHandleW(NULL);
++    else
++        *mod = GetModuleHandleW(name);
++    return *mod != NULL;
++}
++
++BOOL IsDebuggerPresent(void)
++{
++    return FALSE;
++}
++
++UINT SetErrorMode(UINT mode)
++{
++    (void)mode;
++    return 0;
++}
++
++/* ---- messages / input ------------------------------------------- */
++
++LPARAM GetMessageExtraInfo(void)
++{
++    return 0;
++}
++
++LONG GetMessageTime(void)
++{
++    return (LONG)GetTickCount();
++}
++
++BOOL GetKeyboardState(PBYTE state)
++{
++    int i;
++    if (!state)
++        return FALSE;
++    for (i = 0; i < 256; i++) {
++        SHORT s = GetKeyState(i);
++        state[i] = ((s & 0x8000) ? 0x80 : 0) | (s & 1);
++    }
++    return TRUE;
++}
++
++int ToUnicode(UINT vk, UINT scan, PBYTE state,
++              LPWSTR buf, int cch, UINT flags)
++{
++    (void)vk; (void)scan; (void)state; (void)buf; (void)cch; (void)flags;
++    /* Text input arrives via WM_CHAR on Windows CE. */
++    return 0;
++}
++
++/* ---- misc stubs --------------------------------------------------- */
++
++DWORD SetThreadExecutionState(DWORD es)
++{
++    (void)es;
++    return 0;
++}
++
++DWORD GetClipboardSequenceNumber(void)
++{
++    return 0;
++}
++
++ULONGLONG VerSetConditionMask(ULONGLONG mask, DWORD type, BYTE cond)
++{
++    /* documented bit layout: 3 bits per type */
++    if (type < 8)
++        mask |= (ULONGLONG)(cond & 7) << (type * 3);
++    return mask;
++}
++
++BOOL VerifyVersionInfoW(LPOSVERSIONINFOEXW vi, DWORD mask, ULONGLONG cond)
++{
++    (void)vi; (void)mask; (void)cond;
++    /* Windows CE is none of the desktop Windows versions. */
++    SetLastError(ERROR_OLD_WIN_VERSION);
++    return FALSE;
++}
++
++/* IID_IUnknown, normally provided by libuuid. */
++const GUID IID_IUnknown =
++    { 0x00000000, 0x0000, 0x0000,
++      { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
++
++/* CommandLineToArgvW, normally in shell32.  Simplified parser that
++   follows the documented quoting rules closely enough.  */
++LPWSTR *CommandLineToArgvW(LPCWSTR cmdline, int *argc)
++{
++    int n = 0, in_quote = 0;
++    const WCHAR *p;
++    WCHAR **argv, *out;
++    size_t bytes;
++
++    if (!cmdline || !argc)
++        return NULL;
++
++    /* Upper bound: every other char could start an argument. */
++    bytes = sizeof(WCHAR *) * (wcslen(cmdline) / 2 + 2)
++          + (wcslen(cmdline) + 2) * sizeof(WCHAR);
++    argv = (WCHAR **)LocalAlloc(LMEM_FIXED, bytes);
++    if (!argv)
++        return NULL;
++    out = (WCHAR *)(argv + (wcslen(cmdline) / 2 + 2));
++
++    p = cmdline;
++    while (*p) {
++        while (*p == L' ' || *p == L'\t')
++            p++;
++        if (!*p)
++            break;
++        argv[n++] = out;
++        in_quote = 0;
++        while (*p && (in_quote || (*p != L' ' && *p != L'\t'))) {
++            if (*p == L'"') {
++                in_quote = !in_quote;
++                p++;
++            } else if (*p == L'\\' && p[1] == L'"') {
++                *out++ = L'"';
++                p += 2;
++            } else {
++                *out++ = *p++;
++            }
++        }
++        *out++ = 0;
++    }
++    argv[n] = NULL;
++    *argc = n;
++    return argv;
++}
++
++/* ---- C99 math missing from the CE libm --------------------------- */
++
++double pow(double, double);
++
++double exp2(double x)
++{
++    return pow(2.0, x);
++}
++
++float exp2f(float x)
++{
++    return (float)pow(2.0, (double)x);
++}
++
++/* ---- CRT fd layer stubs (no file descriptors on CE) --------------- */
++
++long _get_osfhandle(int fd)
++{
++    (void)fd;
++    return -1L;
++}
++
++__int64 _filelengthi64(int fd)
++{
++    (void)fd;
++    return (__int64)-1;
++}
++
++DWORD GetFileType(HANDLE h)
++{
++    (void)h;
++    return 0; /* FILE_TYPE_UNKNOWN */
++}
++
++/* ---- GCC libatomic entry points ----------------------------------- */
++/* ARMv4 has no ldrex/strex, so GCC emits library calls for C++11
++   atomics.  Map the 4-byte ones onto the coredll Interlocked API.
++   The memory-order argument can be ignored: InterlockedXxx are full
++   barriers.  */
++
++unsigned __atomic_fetch_add_4(volatile void *ptr, unsigned val, int memorder)
++{
++    (void)memorder;
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, (LONG)val);
++}
++
++unsigned __atomic_fetch_sub_4(volatile void *ptr, unsigned val, int memorder)
++{
++    (void)memorder;
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, -(LONG)val);
++}
++
++unsigned __atomic_load_4(const volatile void *ptr, int memorder)
++{
++    (void)memorder;
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, 0);
++}
++
++void __atomic_store_4(volatile void *ptr, unsigned val, int memorder)
++{
++    (void)memorder;
++    InterlockedExchange((LONG volatile *)ptr, (LONG)val);
++}
++
++unsigned __atomic_exchange_4(volatile void *ptr, unsigned val, int memorder)
++{
++    (void)memorder;
++    return (unsigned)InterlockedExchange((LONG volatile *)ptr, (LONG)val);
++}
++
++int __atomic_compare_exchange_4(volatile void *ptr, void *expected,
++                                unsigned desired, int weak,
++                                int success_mo, int failure_mo)
++{
++    LONG expd = *(LONG *)expected;
++    LONG prev;
++    (void)weak; (void)success_mo; (void)failure_mo;
++    prev = InterlockedCompareExchange((LONG volatile *)ptr, (LONG)desired, expd);
++    if (prev == expd)
++        return 1;
++    *(LONG *)expected = prev;
++    return 0;
++}
++
++/* ---- console ------------------------------------------------------- */
++
++BOOL WriteConsoleW(HANDLE h, const void *buf, DWORD n, LPDWORD written, LPVOID rsv)
++{
++    (void)h; (void)buf; (void)rsv;
++    if (written)
++        *written = n;
++    return FALSE; /* no console on Windows CE */
++}
++
++/* ---- Itanium C++ ABI atexit ---------------------------------------- */
++/* Objects compiled with -fuse-cxa-atexit reference these; provide them
++   so that both compiler configurations link.  In a fully static CE
++   executable they are equivalent to atexit().  */
++
++int atexit(void (*func)(void));
++
++#define WCEH_CXA_MAX 128
++
++static struct {
++    void (*func)(void *);
++    void *arg;
++} wceh_cxa_table[WCEH_CXA_MAX];
++static int wceh_cxa_count = 0;
++static int wceh_cxa_hooked = 0;
++
++static void wceh_cxa_runall(void)
++{
++    while (wceh_cxa_count > 0) {
++        wceh_cxa_count--;
++        wceh_cxa_table[wceh_cxa_count].func(wceh_cxa_table[wceh_cxa_count].arg);
++    }
++}
++
++void *__dso_handle = 0;
++
++int __cxa_atexit(void (*func)(void *), void *arg, void *dso)
++{
++    (void)dso;
++    if (wceh_cxa_count >= WCEH_CXA_MAX)
++        return -1;
++    if (!wceh_cxa_hooked) {
++        wceh_cxa_hooked = 1;
++        atexit(wceh_cxa_runall);
++    }
++    wceh_cxa_table[wceh_cxa_count].func = func;
++    wceh_cxa_table[wceh_cxa_count].arg = arg;
++    wceh_cxa_count++;
++    return 0;
++}
++
++/* ---- one more A wrapper -------------------------------------------- */
++
++HANDLE CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL init, LPCSTR name)
++{
++    WCHAR w[128];
++    LPCWSTR pw = NULL;
++    if (name) {
++        MultiByteToWideChar(CP_ACP, 0, name, -1, w, 128);
++        pw = w;
++    }
++    return CreateEventW(sa, manual, init, pw);
++}
+diff --git a/w32shim2.c b/w32shim2.c
+new file mode 100644
+index 0000000..d13a26a
+--- /dev/null
++++ b/w32shim2.c
+@@ -0,0 +1,369 @@
++/* w32shim2.c -- more Win32 shims for Windows CE: display modes,
++   window-manager niceties, shell and version-info stubs.
++   Behaviour: functions whose feature does not exist on CE fail
++   gracefully the way the desktop API would; display-information
++   functions synthesize answers for the single CE display.
++   Part of wincehelper; same license as wincehelper.  */
++
++#include <windows.h>
++
++#ifndef MONITORINFOF_PRIMARY
++#define MONITORINFOF_PRIMARY 1
++#endif
++
++/* ---- display information ---------------------------------------- */
++
++BOOL GetMonitorInfoW(HMONITOR mon, LPMONITORINFO mi)
++{
++    int cx = GetSystemMetrics(SM_CXSCREEN);
++    int cy = GetSystemMetrics(SM_CYSCREEN);
++    RECT work;
++
++    (void)mon;
++    if (!mi || mi->cbSize < sizeof(MONITORINFO))
++        return FALSE;
++
++    mi->rcMonitor.left = 0;
++    mi->rcMonitor.top = 0;
++    mi->rcMonitor.right = cx;
++    mi->rcMonitor.bottom = cy;
++    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
++        mi->rcWork = work;
++    else
++        mi->rcWork = mi->rcMonitor;
++    mi->dwFlags = MONITORINFOF_PRIMARY;
++
++    if (mi->cbSize >= sizeof(MONITORINFOEXW)) {
++        LPMONITORINFOEXW mix = (LPMONITORINFOEXW)mi;
++        lstrcpyW(mix->szDevice, L"\\\\.\\DISPLAY1");
++    }
++    return TRUE;
++}
++
++BOOL EnumDisplaySettingsW(LPCWSTR device, DWORD mode, LPDEVMODEW dm)
++{
++    HDC dc;
++
++    (void)device;
++    /* Only the current mode is known; there is no mode list. */
++    if (mode != ENUM_CURRENT_SETTINGS && mode != ENUM_REGISTRY_SETTINGS && mode != 0)
++        return FALSE;
++    if (!dm)
++        return FALSE;
++
++    dc = GetDC(NULL);
++    if (!dc)
++        return FALSE;
++    memset(&dm->dmFields, 0, dm->dmSize - offsetof(DEVMODEW, dmFields));
++    dm->dmBitsPerPel = GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES);
++    dm->dmPelsWidth = GetDeviceCaps(dc, HORZRES);
++    dm->dmPelsHeight = GetDeviceCaps(dc, VERTRES);
++    dm->dmDisplayFrequency = GetDeviceCaps(dc, VREFRESH);
++    if (dm->dmDisplayFrequency <= 1)
++        dm->dmDisplayFrequency = 60;
++    dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
++    ReleaseDC(NULL, dc);
++    return TRUE;
++}
++
++BOOL EnumDisplayDevicesW(LPCWSTR device, DWORD idev, PDISPLAY_DEVICEW dd, DWORD flags)
++{
++    (void)flags;
++    if (!dd)
++        return FALSE;
++    if (device == NULL) {
++        /* enumerating adapters */
++        if (idev > 0)
++            return FALSE;
++        lstrcpyW(dd->DeviceName, L"\\\\.\\DISPLAY1");
++        lstrcpyW(dd->DeviceString, L"Windows CE Display");
++        dd->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE;
++    } else {
++        /* enumerating monitors of an adapter */
++        if (idev > 0)
++            return FALSE;
++        lstrcpyW(dd->DeviceName, L"\\\\.\\DISPLAY1\\Monitor0");
++        lstrcpyW(dd->DeviceString, L"Windows CE Monitor");
++        dd->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE;
++    }
++    dd->DeviceID[0] = 0;
++    dd->DeviceKey[0] = 0;
++    return TRUE;
++}
++
++LONG ChangeDisplaySettingsExW(LPCWSTR device, LPDEVMODEW dm, HWND hwnd,
++                              DWORD flags, LPVOID param)
++{
++    (void)device; (void)hwnd; (void)flags; (void)param;
++    if (dm == NULL)
++        return DISP_CHANGE_SUCCESSFUL; /* "reset to default" */
++    /* Accept a request that matches the current (only) mode. */
++    {
++        DEVMODEW cur;
++        cur.dmSize = sizeof(cur);
++        if (EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &cur)) {
++            if ((!(dm->dmFields & DM_PELSWIDTH) || dm->dmPelsWidth == cur.dmPelsWidth) &&
++                (!(dm->dmFields & DM_PELSHEIGHT) || dm->dmPelsHeight == cur.dmPelsHeight) &&
++                (!(dm->dmFields & DM_BITSPERPEL) || dm->dmBitsPerPel == cur.dmBitsPerPel))
++                return DISP_CHANGE_SUCCESSFUL;
++        }
++    }
++    return DISP_CHANGE_FAILED;
++}
++
++BOOL GetDeviceGammaRamp(HDC dc, LPVOID ramp)
++{
++    (void)dc; (void)ramp;
++    return FALSE;
++}
++
++BOOL SetDeviceGammaRamp(HDC dc, LPVOID ramp)
++{
++    (void)dc; (void)ramp;
++    return FALSE;
++}
++
++BOOL GetICMProfileW(HDC dc, LPDWORD size, LPWSTR name)
++{
++    (void)dc; (void)size; (void)name;
++    return FALSE;
++}
++
++/* ---- window-manager niceties ------------------------------------ */
++
++BOOL IsIconic(HWND hwnd)
++{
++    (void)hwnd;
++    return FALSE;
++}
++
++HMENU GetMenu(HWND hwnd)
++{
++    (void)hwnd;
++    return NULL;
++}
++
++BOOL FlashWindowEx(LPVOID pfwi)
++{
++    (void)pfwi;
++    return FALSE;
++}
++
++BOOL SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alpha, DWORD flags)
++{
++    (void)hwnd; (void)key; (void)alpha; (void)flags;
++    return FALSE;
++}
++
++BOOL AttachThreadInput(DWORD from, DWORD to, BOOL attach)
++{
++    (void)from; (void)to; (void)attach;
++    return FALSE;
++}
++
++HANDLE CopyImage(HANDLE h, UINT type, int cx, int cy, UINT flags)
++{
++    (void)h; (void)type; (void)cx; (void)cy; (void)flags;
++    return NULL;
++}
++
++HICON CreateIconFromResource(PBYTE bits, DWORD size, BOOL icon, DWORD ver)
++{
++    (void)bits; (void)size; (void)icon; (void)ver;
++    return NULL;
++}
++
++BOOL TrackMouseEvent(LPTRACKMOUSEEVENT tme)
++{
++    (void)tme;
++    return FALSE;
++}
++
++int GetDIBits(HDC dc, HBITMAP bmp, UINT start, UINT lines,
++              LPVOID bits, LPBITMAPINFO bi, UINT usage)
++{
++    (void)dc; (void)bmp; (void)start; (void)lines;
++    (void)bits; (void)bi; (void)usage;
++    return 0;
++}
++
++/* ---- window class Ex -> plain conversions ------------------------ */
++
++ATOM RegisterClassExW(CONST WNDCLASSEXW *wcx)
++{
++    WNDCLASSW wc;
++    if (!wcx || wcx->cbSize < sizeof(WNDCLASSEXW))
++        return 0;
++    wc.style = wcx->style;
++    wc.lpfnWndProc = wcx->lpfnWndProc;
++    wc.cbClsExtra = wcx->cbClsExtra;
++    wc.cbWndExtra = wcx->cbWndExtra;
++    wc.hInstance = wcx->hInstance;
++    wc.hIcon = wcx->hIcon;
++    wc.hCursor = wcx->hCursor;
++    wc.hbrBackground = wcx->hbrBackground;
++    wc.lpszMenuName = wcx->lpszMenuName;
++    wc.lpszClassName = wcx->lpszClassName;
++    return RegisterClassW(&wc);
++}
++
++BOOL GetClassInfoExW(HINSTANCE inst, LPCWSTR name, LPWNDCLASSEXW wcx)
++{
++    WNDCLASSW wc;
++    if (!wcx)
++        return FALSE;
++    if (!GetClassInfoW(inst, name, &wc))
++        return FALSE;
++    wcx->cbSize = sizeof(WNDCLASSEXW);
++    wcx->style = wc.style;
++    wcx->lpfnWndProc = wc.lpfnWndProc;
++    wcx->cbClsExtra = wc.cbClsExtra;
++    wcx->cbWndExtra = wc.cbWndExtra;
++    wcx->hInstance = wc.hInstance;
++    wcx->hIcon = wc.hIcon;
++    wcx->hCursor = wc.hCursor;
++    wcx->hbrBackground = wc.hbrBackground;
++    wcx->lpszMenuName = wc.lpszMenuName;
++    wcx->lpszClassName = wc.lpszClassName;
++    wcx->hIconSm = NULL;
++    return TRUE;
++}
++
++/* ---- raw input ---------------------------------------------------- */
++
++BOOL RegisterRawInputDevices(LPVOID devices, UINT num, UINT cbsize)
++{
++    (void)devices; (void)num; (void)cbsize;
++    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
++    return FALSE;
++}
++
++UINT GetRawInputData(LPVOID raw, UINT cmd, LPVOID data, PUINT size, UINT hsize)
++{
++    (void)raw; (void)cmd; (void)data; (void)size; (void)hsize;
++    return (UINT)-1;
++}
++
++/* ---- drag and drop ------------------------------------------------ */
++
++void DragAcceptFiles(HWND hwnd, BOOL accept)
++{
++    (void)hwnd; (void)accept;
++}
++
++void WINAPI DragFinish(HDROP drop)
++{
++    (void)drop;
++}
++
++UINT WINAPI DragQueryFileW(HDROP drop, UINT idx, LPWSTR file, UINT cch)
++{
++    (void)drop; (void)idx; (void)file; (void)cch;
++    return 0;
++}
++
++/* ---- shell -------------------------------------------------------- */
++
++HINSTANCE ShellExecuteW(HWND hwnd, LPCWSTR op, LPCWSTR file, LPCWSTR params,
++                        LPCWSTR dir, INT show)
++{
++    (void)hwnd; (void)op; (void)file; (void)params; (void)dir; (void)show;
++    return (HINSTANCE)SE_ERR_ACCESSDENIED;
++}
++
++/* SHGetSpecialFolderPath lives in coredll on CE (exported without a
++   W suffix, wide-char) and is CSIDL compatible; map both desktop
++   spellings to it.  */
++BOOL SHGetSpecialFolderPath(HWND hwnd, LPWSTR path, int csidl, BOOL create);
++
++BOOL SHGetSpecialFolderPathW(HWND hwnd, LPWSTR path, int csidl, BOOL create)
++{
++    return SHGetSpecialFolderPath(hwnd, path, csidl, create);
++}
++
++HRESULT SHGetFolderPathW(HWND hwnd, int csidl, HANDLE token, DWORD flags,
++                         LPWSTR path)
++{
++    (void)token; (void)flags;
++    if (SHGetSpecialFolderPath(hwnd, path, csidl & 0xff, (csidl & 0x8000) != 0))
++        return 0 /* S_OK */;
++    return (HRESULT)0x80004005L /* E_FAIL */;
++}
++
++/* ---- version.dll --------------------------------------------------- */
++
++DWORD GetFileVersionInfoSizeA(LPCSTR file, LPDWORD handle)
++{
++    (void)file;
++    if (handle)
++        *handle = 0;
++    return 0;
++}
++
++BOOL GetFileVersionInfoA(LPCSTR file, DWORD handle, DWORD len, LPVOID data)
++{
++    (void)file; (void)handle; (void)len; (void)data;
++    return FALSE;
++}
++
++BOOL WINAPI VerQueryValueA(const LPVOID block, LPCSTR sub, LPVOID *buf, PUINT len)
++{
++    (void)block; (void)sub; (void)buf; (void)len;
++    return FALSE;
++}
++
++/* ---- more A -> W wrappers ---------------------------------------- */
++
++BOOL CreateDirectoryA(LPCSTR path, LPSECURITY_ATTRIBUTES sa)
++{
++    WCHAR w[MAX_PATH];
++    if (!MultiByteToWideChar(CP_ACP, 0, path, -1, w, MAX_PATH))
++        return FALSE;
++    return CreateDirectoryW(w, sa);
++}
++
++BOOL GetFileAttributesExA(LPCSTR path, GET_FILEEX_INFO_LEVELS level, LPVOID info)
++{
++    WCHAR w[MAX_PATH];
++    if (!MultiByteToWideChar(CP_ACP, 0, path, -1, w, MAX_PATH))
++        return FALSE;
++    return GetFileAttributesExW(w, level, info);
++}
++
++/* ---- shlwapi path helpers ------------------------------------------ */
++
++BOOL PathIsRelativeW(LPCWSTR path)
++{
++    if (!path || !path[0])
++        return TRUE;
++    if (path[0] == L'\\' || path[0] == L'/')
++        return FALSE;
++    if (path[1] == L':')
++        return FALSE;
++    return TRUE;
++}
++
++BOOL PathIsUNCW(LPCWSTR path)
++{
++    return path && ((path[0] == L'\\' && path[1] == L'\\') ||
++                    (path[0] == L'/' && path[1] == L'/'));
++}
++
++/* ---- wide environment ---------------------------------------------- */
++
++wchar_t *_wgetenv(const wchar_t *name)
++{
++    static wchar_t wvalue[512];
++    char aname[128];
++    const char *v;
++    char *getenv(const char *);
++    if (!name)
++        return 0;
++    WideCharToMultiByte(CP_ACP, 0, name, -1, aname, sizeof(aname), NULL, NULL);
++    v = getenv(aname);
++    if (!v)
++        return 0;
++    if (!MultiByteToWideChar(CP_ACP, 0, v, -1, wvalue, 512))
++        return 0;
++    return wvalue;
++}
+diff --git a/wincehelper.cpp b/wincehelper.cpp
+index 19d8e54..47f6c29 100644
+--- a/wincehelper.cpp
++++ b/wincehelper.cpp
+@@ -23,38 +23,23 @@
+ static int utf8towchar(const char *utf8, wchar_t **outbuf);
+ 
+ char wceh_cwd[MAX_PATH + 1] = "";
++extern "C" const char *wceh_cwd_ptr(void);
++extern "C" int wceh_cwd_set(const char *dirname);
++
+ char *wceh_getcwd(char *buffer, int maxlen) {
+-	if (wceh_cwd[0] == 0) {
+-		TCHAR buf[MAX_PATH + 1];
+-		if (GetModuleFileName(NULL, buf, MAX_PATH) == 0) {
+-			exit(1);
+-		}
+-		char buf_char[MAX_PATH + 1] = "";
+-		WideCharToMultiByte(CP_UTF8, 0, buf, -1, buf_char, sizeof(buf_char), NULL, NULL);
+-		char* dir_backslash;
+-		dir_backslash = strrchr(buf_char, '\\');
+-		strncpy(wceh_cwd, buf_char, dir_backslash - buf_char + 1);
+-		wceh_cwd[dir_backslash - buf_char + 1] = '\0';
+-		wceh_cwd[dir_backslash - buf_char + 2] = '\0';
+-	}
+-	if (maxlen <= strlen(wceh_cwd) ) {
+-		exit(1);
+-	}
+-	strncpy(buffer, wceh_cwd, strlen(wceh_cwd)+1);
+-	return wceh_cwd;
++	const char *cwd = wceh_cwd_ptr();
++	if (buffer == NULL || maxlen <= (int)strlen(cwd))
++		return NULL;
++	strcpy(buffer, cwd);
++	return buffer;
+ }
+ 
+ char *get_wceh_cwd() {
+-  return wceh_cwd;
++	return const_cast<char *>(wceh_cwd_ptr());
+ }
+ 
+ int wceh_CHDIR(const char *dirname) {
+-	if ((dirname[0] != 0) && (strlen(dirname) <= MAX_PATH + 1)) {
+-		strncpy(wceh_cwd, dirname, strlen(dirname)+1);
+-		return 0;
+-	} else {
+-		return -1;
+-	}
++	return wceh_cwd_set(dirname);
+ }
+ 
+ FILE *wceh_fopen(const char *filename, const char *mode) {
+@@ -104,7 +89,7 @@ along with GCC; see the file COPYING3.  If not see
+ 
+ static int utf8towchar(const char *utf8, wchar_t **outbuf)
+ {
+-  size_t buflen = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, (void *)0, 0);
++  size_t buflen = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, (LPWSTR)0, 0);
+   wchar_t *buf = (wchar_t*)calloc(buflen, sizeof(wchar_t));
+   if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, buf, buflen) == 0) {
+     free(buf);
+diff --git a/wincehelper.h b/wincehelper.h
+index 311038c..3371837 100644
+--- a/wincehelper.h
++++ b/wincehelper.h
+@@ -15,10 +15,16 @@
+ 
+ #ifndef WINCEHELPER__FUNC
+ #define WINCEHELPER__FUNC
++#ifdef __cplusplus
++extern "C" {
++#endif
+ char *wceh_getcwd(char *buffer, int maxlen);
+ int wceh_CHDIR(const char *dirname);
+ FILE *wceh_fopen(const char *filename, const char *mode);
+ char *get_wceh_cwd();
++#ifdef __cplusplus
++}
++#endif
+ std::wstring stringtowidestring(std::string str);
+ #endif
+ 

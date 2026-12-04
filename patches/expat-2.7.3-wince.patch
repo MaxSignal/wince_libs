@@ -1,0 +1,65 @@
+diff --git a/lib/xmlparse.c b/lib/xmlparse.c
+index a187a3a..7a67b83 100644
+--- a/lib/xmlparse.c
++++ b/lib/xmlparse.c
+@@ -111,8 +111,8 @@
+ #  include <sys/types.h> /* getpid() */
+ #  include <unistd.h>    /* getpid() */
+ #  include <fcntl.h>     /* O_RDONLY */
+-#  include <errno.h>
+ #endif
++#include <errno.h>
+ 
+ #ifdef _WIN32
+ #  include "winconfig.h"
+@@ -1127,7 +1127,7 @@ writeRandomBytes_arc4random(void *target, size_t count) {
+ 
+ #endif /* defined(HAVE_ARC4RANDOM) && ! defined(HAVE_ARC4RANDOM_BUF) */
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) && ! defined(UNDER_CE)
+ 
+ /* Provide declaration of rand_s() for MinGW-32 (not 64, which has it),
+    as it didn't declare it in its header prior to version 5.3.0 of its
+@@ -1170,7 +1170,14 @@ static unsigned long
+ gather_time_entropy(void) {
+ #  ifdef _WIN32
+   FILETIME ft;
++#    ifdef UNDER_CE
++  /* Windows CE has no GetSystemTimeAsFileTime() */
++  SYSTEMTIME st;
++  GetSystemTime(&st);
++  SystemTimeToFileTime(&st, &ft);
++#    else
+   GetSystemTimeAsFileTime(&ft); /* never fails */
++#    endif
+   return ft.dwHighDateTime ^ ft.dwLowDateTime;
+ #  else
+   struct timeval tv;
+@@ -1214,7 +1221,7 @@ generate_hash_secret_salt(XML_Parser parser) {
+   return ENTROPY_DEBUG("arc4random", entropy);
+ #else
+   /* Try high quality providers first .. */
+-#  ifdef _WIN32
++#  if defined(_WIN32) && ! defined(UNDER_CE)
+   if (writeRandomBytes_rand_s((void *)&entropy, sizeof(entropy))) {
+     return ENTROPY_DEBUG("rand_s", entropy);
+   }
+@@ -9198,6 +9205,11 @@ unsignedCharToPrintable(unsigned char c) {
+ 
+ static unsigned long
+ getDebugLevel(const char *variableName, unsigned long defaultDebugLevel) {
++#ifdef UNDER_CE
++  /* Windows CE has no environment variables */
++  UNUSED_P(variableName);
++  return defaultDebugLevel;
++#else
+   const char *const valueOrNull = getenv(variableName);
+   if (valueOrNull == NULL) {
+     return defaultDebugLevel;
+@@ -9213,4 +9225,5 @@ getDebugLevel(const char *variableName, unsigned long defaultDebugLevel) {
+   }
+ 
+   return debugLevel;
++#endif /* UNDER_CE */
+ }

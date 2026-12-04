@@ -1,0 +1,21 @@
+diff --git a/zutil.c b/zutil.c
+index b1c5d2d..d1c9ebd 100644
+--- a/zutil.c
++++ b/zutil.c
+@@ -133,11 +133,16 @@ const char * ZEXPORT zError(int err) {
+ }
+ 
+ #if defined(_WIN32_WCE) && _WIN32_WCE < 0x800
++#  include <errno.h>
++#  ifndef _WCEH_ERRNO_H_
+     /* The older Microsoft C Run-Time Library for Windows CE doesn't have
+      * errno.  We define it as a global variable to simplify porting.
+      * Its value is always 0 and should not be used.
++     * (The wincehelper compatibility <errno.h> provides a real errno;
++     * in that case this definition must not be emitted.)
+      */
+     int errno = 0;
++#  endif
+ #endif
+ 
+ #ifndef HAVE_MEMCPY
