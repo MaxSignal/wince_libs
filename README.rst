@@ -21,8 +21,8 @@ To build only some components::
   /path/to/build.sh --components=sdl2,liblcf
 
 Host requirements: bash, make, cmake, pkg-config, git, curl or wget,
-unzip, patch, autoconf, a native C/C++ compiler (for the ICU tools) and
-Ruby 2.2 or later (to cross-build Ruby).
+unzip, patch, autoconf and a native C/C++ compiler for the ICU tools and
+the host Ruby that the Ruby cross build needs.
 
 Libraries
 =========

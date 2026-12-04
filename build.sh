@@ -748,11 +748,29 @@ build_ruby()
 	(cd ${SRC_DIR}/ruby && patch -p1 -s < ${BASE_DIRECTORY}/patches/ruby-${RUBY_VERSION}-wince.patch \
 	    && autoconf)
     fi
+
+    # native build: cross builds need a host Ruby of the same version
+    # (BASERUBY).  Built from the unpatched release tarball, which needs no
+    # host Ruby itself.
+    unpack ruby-native ${RUBY_URL} ${RUBY_SHA256}
+    local baseruby=${OBJ_DIR}/ruby-native/install/bin/ruby
+    if [ ! -x ${baseruby} ]; then
+	mkdir -p ${OBJ_DIR}/ruby-native && cd ${OBJ_DIR}/ruby-native
+	env -u CC -u CXX -u AR -u RANLIB -u STRIP -u CPPFLAGS -u LDFLAGS -u LIBS \
+	    -u PKG_CONFIG -u PKG_CONFIG_LIBDIR \
+	    ${SRC_DIR}/ruby-native/configure --prefix=${OBJ_DIR}/ruby-native/install \
+	    --disable-install-doc --disable-rubygems --disable-jit-support
+	env -u CC -u CXX -u AR -u RANLIB -u STRIP -u CPPFLAGS -u LDFLAGS -u LIBS \
+	    make ${PARALLELISM}
+	env -u CC -u CXX -u AR -u RANLIB -u STRIP -u CPPFLAGS -u LDFLAGS -u LIBS \
+	    make install-nodoc
+    fi
+
+    # cross build
     mkdir -p ${OBJ_DIR}/ruby && cd ${OBJ_DIR}/ruby
-    # cross builds need a host Ruby (BASERUBY)
     ${SRC_DIR}/ruby/configure ${CROSS_CONFIGURE} --enable-static --with-static-linked-ext \
 	--disable-install-doc --disable-rubygems --disable-jit-support \
-	--with-baseruby=$(command -v ruby) --with-coroutine=arm32 \
+	--with-baseruby=${baseruby} --with-coroutine=arm32 \
 	--with-out-ext=openssl,readline,dbm,gdbm,fiddle,psych,socket,pty,syslog,io/console,etc,objspace,ripper,win32ole,win32,nkf \
 	ac_cv_func_dup=yes ac_cv_func_dup2=yes
     # only the static library, encodings and extensions: no ruby.exe
