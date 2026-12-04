@@ -36,7 +36,7 @@ PIXMAN_URL=https://cairographics.org/releases/pixman-${PIXMAN_VERSION}.tar.gz
 PIXMAN_SHA256=ea1480efada2fd948bc75366f7c349e1c96d3297d09a3fe62626e38e234a625e
 
 FREETYPE_VERSION=2.13.3
-FREETYPE_URL=https://download.savannah.gnu.org/releases/freetype/freetype-${FREETYPE_VERSION}.tar.xz
+FREETYPE_URL=https://ftp2.osuosl.org/pub/blfs/conglomeration/freetype/freetype-${FREETYPE_VERSION}.tar.xz
 FREETYPE_SHA256=0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
 
 LIBOGG_VERSION=1.3.6
