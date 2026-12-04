@@ -1,0 +1,1317 @@
+diff --git a/configure.ac b/configure.ac
+index fcae66f..5a5fb44 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -969,6 +969,9 @@ AC_ARG_WITH(winnt-ver,
+   AS_HELP_STRING([--with-winnt-ver=0xXXXX], [target Windows NT version (default to 0x0600)]),
+   [with_winnt_ver="$withval"], [with_winnt_ver="0x0600"])
+ AS_CASE(["$target_os"],
++[mingw32ce*], [
++  RUBY_APPEND_OPTION(CPPFLAGS, -D_WIN32_WCE=0x0500)
++],
+ [mingw*], [
+   RUBY_APPEND_OPTION(CPPFLAGS, -D_WIN32_WINNT=$with_winnt_ver)
+   RUBY_APPEND_OPTION(CPPFLAGS, -D__MINGW_USE_VC2005_COMPAT)
+@@ -1170,7 +1173,8 @@ main()
+ 		AC_CHECK_FUNCS(cygwin_conv_path)
+ 		AC_LIBOBJ([langinfo])
+ 		],
+-[mingw*], [	LIBS="-lshell32 -lws2_32 -liphlpapi -limagehlp -lshlwapi -lbcrypt $LIBS"
++[mingw*], [	AS_CASE(["$target_os"], [mingw32ce*], [LIBS="-lws2 $LIBS"],
++		[LIBS="-lshell32 -lws2_32 -liphlpapi -limagehlp -lshlwapi -lbcrypt $LIBS"])
+ 		ac_cv_header_pwd_h=no
+ 		ac_cv_header_utime_h=no
+ 		ac_cv_header_sys_ioctl_h=no
+@@ -3794,6 +3798,7 @@ AS_CASE(["$target_os"],
+ 	    EXTDLDFLAGS='$(DEFFILE)'
+ 	    AC_LIBOBJ([win32/win32])
+ 	    AC_LIBOBJ([win32/file])
++	    AS_CASE(["$target_os"], [mingw32ce*], [AC_LIBOBJ([win32/wince])])
+ 	    COMMON_LIBS=m
+ #	    COMMON_MACROS="WIN32_LEAN_AND_MEAN="
+ 	    COMMON_HEADERS="winsock2.h windows.h"
+diff --git a/coroutine/arm32/Context.S b/coroutine/arm32/Context.S
+index 1850c4c..c3ed3bb 100644
+--- a/coroutine/arm32/Context.S
++++ b/coroutine/arm32/Context.S
+@@ -12,7 +12,9 @@
+ .text
+ .globl PREFIXED_SYMBOL(SYMBOL_PREFIX,coroutine_transfer)
+ .align 2
++#ifdef __ELF__
+ .type PREFIXED_SYMBOL(SYMBOL_PREFIX,coroutine_transfer),%function
++#endif
+ .syntax unified
+ 
+ PREFIXED_SYMBOL(SYMBOL_PREFIX,coroutine_transfer):
+diff --git a/include/ruby/atomic.h b/include/ruby/atomic.h
+index 3eb80fb..915b9d5 100644
+--- a/include/ruby/atomic.h
++++ b/include/ruby/atomic.h
+@@ -619,6 +619,13 @@ rbimpl_atomic_or(volatile rb_atomic_t *ptr, rb_atomic_t val)
+ #elif RBIMPL_COMPILER_SINCE(MSVC, 13, 0, 0)
+     _InterlockedOr(ptr, val);
+ 
++#elif defined(_WIN32) && defined(UNDER_CE)
++    /* Windows CE (ARM): no InterlockedOr, use a CAS loop */
++    rb_atomic_t old;
++    do {
++        old = *ptr;
++    } while ((rb_atomic_t)InterlockedCompareExchange((volatile LONG *)ptr, (LONG)(old | val), (LONG)old) != old);
++
+ #elif defined(_WIN32) && defined(__GNUC__)
+     /* This was for old MinGW.  Maybe not needed any longer? */
+     __asm__(
+diff --git a/include/ruby/internal/arithmetic/short.h b/include/ruby/internal/arithmetic/short.h
+index 7a324d9..7b0db0d 100644
+--- a/include/ruby/internal/arithmetic/short.h
++++ b/include/ruby/internal/arithmetic/short.h
+@@ -32,6 +32,7 @@
+ #define NUM2SHORT     RB_NUM2SHORT        /**< @old{RB_NUM2SHORT} */
+ #define NUM2USHORT    RB_NUM2USHORT       /**< @old{RB_NUM2USHORT} */
+ #define USHORT2NUM    RB_INT2FIX          /**< @old{RB_INT2FIX} */
++#define SHORT2NUM     RB_INT2FIX          /**< @old{RB_INT2FIX} */
+ #define RB_FIX2SHORT  rb_fix2short        /**< @alias{rb_fix2ushort} */
+ #define FIX2SHORT     RB_FIX2SHORT        /**< @old{RB_FIX2SHORT} */
+ 
+diff --git a/include/ruby/win32.h b/include/ruby/win32.h
+index fcd5ff6..40f25db 100644
+--- a/include/ruby/win32.h
++++ b/include/ruby/win32.h
+@@ -304,6 +304,7 @@ extern ssize_t rb_w32_ureadlink(const char *, char *, size_t);
+ extern ssize_t rb_w32_wreadlink(const WCHAR *, WCHAR *, size_t);
+ extern int rb_w32_usymlink(const char *src, const char *link);
+ extern int gettimeofday(struct timeval *, struct timezone *);
++struct timespec;
+ extern int clock_gettime(clockid_t, struct timespec *);
+ extern int clock_getres(clockid_t, struct timespec *);
+ extern rb_pid_t waitpid(rb_pid_t, int *, int);
+@@ -693,6 +694,22 @@ extern char *rb_w32_strerror(int);
+ 
+ #undef dup2
+ #define dup2(o, n)		rb_w32_dup2(o, n)
++
++#ifdef UNDER_CE
++int rb_w32_wce_dup(int);
++#undef dup
++#define dup(fd)			rb_w32_wce_dup(fd)
++/* stdio FILEs of CE are not tied to Ruby's descriptor table */
++int rb_w32_wce_fileno(FILE *);
++FILE *rb_w32_wce_fdopen(int, const char *);
++#undef fileno
++#define fileno(f)		rb_w32_wce_fileno(f)
++#undef fdopen
++#define fdopen(fd, m)		rb_w32_wce_fdopen(fd, m)
++/* GetFileType() is not available on CE */
++DWORD rb_w32_wce_GetFileType(HANDLE);
++#define GetFileType(h)		rb_w32_wce_GetFileType(h)
++#endif
+ #endif
+ 
+ struct tms {
+diff --git a/random.c b/random.c
+index f3dec5c..9170eb8 100644
+--- a/random.c
++++ b/random.c
+@@ -42,7 +42,9 @@
+ # include <winsock2.h>
+ # include <windows.h>
+ # include <wincrypt.h>
+-# include <bcrypt.h>
++# ifndef UNDER_CE
++#  include <bcrypt.h>
++# endif
+ #endif
+ 
+ #if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__)
+@@ -594,6 +596,9 @@ fill_random_bytes_crypt(void *seed, size_t size)
+ #   define fill_random_bytes_crypt(seed, size) -1
+ # endif
+ 
++#ifdef UNDER_CE
++# define fill_random_bytes_bcrypt(seed, size) -1
++#else
+ static int
+ fill_random_bytes_bcrypt(void *seed, size_t size)
+ {
+@@ -606,6 +611,7 @@ fill_random_bytes_bcrypt(void *seed, size_t size)
+     }
+     return 0;
+ }
++#endif
+ 
+ static int
+ fill_random_bytes_syscall(void *seed, size_t size, int unused)
+diff --git a/ruby.c b/ruby.c
+index 189f631..caf32e9 100644
+--- a/ruby.c
++++ b/ruby.c
+@@ -579,6 +579,10 @@ runtime_libruby_path(void)
+     len = 32;
+ #else
+     len = RSTRING_EMBED_LEN_MAX;
++#endif
++#ifdef UNDER_CE
++    /* GetModuleFileNameW() of CE fails instead of truncating */
++    len = MAX_PATH;
+ #endif
+     VALUE path;
+     VALUE wsopath = rb_str_new(0, len*sizeof(WCHAR));
+diff --git a/vm_dump.c b/vm_dump.c
+index a98f5aa..4b43738 100644
+--- a/vm_dump.c
++++ b/vm_dump.c
+@@ -582,7 +582,7 @@ darwin_sigtramp:
+ 
+ #if USE_BACKTRACE
+ # include <execinfo.h>
+-#elif defined(_WIN32)
++#elif defined(_WIN32) && !defined(UNDER_CE)
+ # include <imagehlp.h>
+ # ifndef SYMOPT_DEBUG
+ #  define SYMOPT_DEBUG 0x80000000
+@@ -769,7 +769,7 @@ rb_print_backtrace(void)
+ 	free(syms);
+     }
+ #endif
+-#elif defined(_WIN32)
++#elif defined(_WIN32) && !defined(UNDER_CE)
+     DWORD tid = GetCurrentThreadId();
+     HANDLE th = (HANDLE)_beginthread(dump_thread, 0, &tid);
+     if (th != (HANDLE)-1)
+@@ -1039,7 +1039,7 @@ rb_vm_bugreport(const void *ctx)
+ 
+     rb_dump_machine_register(ctx);
+ 
+-#if USE_BACKTRACE || defined(_WIN32)
++#if USE_BACKTRACE || (defined(_WIN32) && !defined(UNDER_CE))
+     fprintf(stderr, "-- C level backtrace information "
+ 	    "-------------------------------------------\n");
+     rb_print_backtrace();
+diff --git a/win32/dir.h b/win32/dir.h
+index de12f79..2d6d3eb 100644
+--- a/win32/dir.h
++++ b/win32/dir.h
+@@ -1,7 +1,11 @@
+ #ifndef RUBY_WIN32_DIR_H
+ #define RUBY_WIN32_DIR_H
+ #include <stdint.h>             /* for uint8_t */
++#ifdef UNDER_CE
++#include <windows.h>            /* for WCHAR */
++#else
+ #include <esent.h>              /* for WCHAR */
++#endif
+ #include "ruby/encoding.h"      /* for rb_encoding */
+ 
+ #define DT_UNKNOWN 0
+diff --git a/win32/win32.c b/win32/win32.c
+index 9d7f7d8..1e0109e 100644
+--- a/win32/win32.c
++++ b/win32/win32.c
+@@ -31,6 +31,7 @@
+ /* #include <sys/wait.h> */
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <errno.h>
+ #include <assert.h>
+ #include <ctype.h>
+@@ -60,6 +61,43 @@
+ #include "internal/static_assert.h"
+ #include "ruby/internal/stdbool.h"
+ #include "encindex.h"
++
++#ifdef UNDER_CE
++/* Windows CE has no msvcrt-compatible low-level I/O (file descriptors are
++   plain HANDLEs in mingw32ce, and there is no dup()).  Ruby gets its own
++   descriptor table instead; see "CE low-level I/O" below. */
++static int wce_open_osfhandle(intptr_t, int);
++static intptr_t wce_get_osfhandle(int);
++static int wce_close(int);
++static int wce_read(int, void *, unsigned int);
++static int wce_write(int, const void *, unsigned int);
++static __int64 wce_lseeki64(int, __int64, int);
++static int wce_wopen(const WCHAR *, int, int);
++static int wce_open(const char *, int, ...);
++static int wce_wchmod(const WCHAR *, int);
++int rb_w32_wce_dup(int);
++int rb_w32_wce_dup2(int, int);
++#define _open_osfhandle wce_open_osfhandle
++#define _get_osfhandle wce_get_osfhandle
++#define _close wce_close
++#define _read wce_read
++#define _write wce_write
++#define _lseeki64 wce_lseeki64
++#define _wopen wce_wopen
++#define _open wce_open
++#define _wchmod wce_wchmod
++const WCHAR *rb_w32_wce_fullpath(const WCHAR *, WCHAR *, size_t);
++/* CE has no current directory: resolve relative paths ourselves */
++#define WCE_FULLPATH(p) \
++    WCHAR wce_full_##p[MAX_PATH * 2]; \
++    p = rb_w32_wce_fullpath(p, wce_full_##p, MAX_PATH * 2)
++int eof(int);
++int _commit(int);
++static int _doserrno;
++#define sys_nerr 43
++#else
++#define WCE_FULLPATH(p) (void)0
++#endif
+ #define isdirsep(x) ((x) == '/' || (x) == '\\')
+ 
+ #if defined _MSC_VER && _MSC_VER <= 1200
+@@ -2092,6 +2130,7 @@ open_dir_handle(const WCHAR *filename, WIN32_FIND_DATAW *fd)
+ static DIR *
+ w32_wopendir(const WCHAR *wpath)
+ {
++    WCE_FULLPATH(wpath);
+     struct stati128 sbuf;
+     WIN32_FIND_DATAW fd;
+     HANDLE fh;
+@@ -2138,7 +2177,11 @@ w32_wopendir(const WCHAR *wpath)
+     //
+     do {
+ 	len = lstrlenW(fd.cFileName) + 1;
++#ifdef UNDER_CE
++	altlen = 1;
++#else
+ 	altlen = lstrlenW(fd.cAlternateFileName) + 1;
++#endif
+ 
+ 	//
+ 	// bump the string table size by enough for the
+@@ -2155,7 +2198,11 @@ w32_wopendir(const WCHAR *wpath)
+ 
+ 	p->start = tmpW;
+ 	memcpy(&p->start[idx], fd.cFileName, len * sizeof(WCHAR));
++#ifdef UNDER_CE
++	p->start[idx + len] = L'\0';
++#else
+ 	memcpy(&p->start[idx + len], fd.cAlternateFileName, altlen * sizeof(WCHAR));
++#endif
+ 
+ 	if (p->nfiles % DIRENT_PER_CHAR == 0) {
+ 	    tmp = realloc(p->bits, p->nfiles / DIRENT_PER_CHAR + 1);
+@@ -2501,6 +2548,11 @@ typedef struct {
+ #define FILE_COUNT(stream) ((vcruntime_file*)stream)->_cnt
+ #define FILE_READPTR(stream) ((vcruntime_file*)stream)->_ptr
+ #define FILE_FILENO(stream) ((vcruntime_file*)stream)->_file
++#elif defined UNDER_CE
++static int wce_dummy_fileno;
++#define FILE_COUNT(stream) 0
++#define FILE_READPTR(stream) NULL
++#define FILE_FILENO(stream) wce_dummy_fileno
+ #else
+ #define FILE_COUNT(stream) stream->_cnt
+ #define FILE_READPTR(stream) stream->_ptr
+@@ -2547,6 +2599,9 @@ typedef struct	{
+ #if RUBY_MSVCRT_VERSION >= 140
+ static ioinfo ** __pioinfo = NULL;
+ #define IOINFO_L2E 6
++#elif defined UNDER_CE
++#define IOINFO_L2E 5
++static ioinfo * __pioinfo[1 << 6];
+ #else
+ EXTERN_C _CRTIMP ioinfo * __pioinfo[];
+ #define IOINFO_L2E 5
+@@ -2667,6 +2722,367 @@ _pioinfo(int fd)
+ #define FDEV			0x40	/* file handle refers to device */
+ #define FTEXT			0x80	/* file handle is in text mode */
+ 
++#ifdef UNDER_CE
++/* CE low-level I/O: an msvcrt-style descriptor table (__pioinfo) whose
++   entries hold Win32 HANDLEs.  Descriptors 0-2 have no console behind
++   them: reads return EOF and writes are discarded. */
++#define WCE_MAXFD ((int)(sizeof(__pioinfo) / sizeof(__pioinfo[0])) * IOINFO_ARRAY_ELTS)
++static CRITICAL_SECTION wce_fd_lock;
++static int wce_fd_lock_init;
++
++static void
++wce_lowio_init(void)
++{
++    if (!wce_fd_lock_init) {
++	InitializeCriticalSection(&wce_fd_lock);
++	wce_fd_lock_init = 1;
++    }
++}
++
++static int
++wce_valid_fd(int fd)
++{
++    return fd >= 0 && fd < WCE_MAXFD && __pioinfo[fd >> IOINFO_L2E] &&
++	(_osfile(fd) & FOPEN);
++}
++
++static int
++wce_ensure_block(int fd)
++{
++    int i;
++    ioinfo *blk;
++    if (__pioinfo[fd >> IOINFO_L2E]) return 1;
++    blk = calloc(IOINFO_ARRAY_ELTS, sizeof(ioinfo));
++    if (!blk) return 0;
++    for (i = 0; i < IOINFO_ARRAY_ELTS; i++) {
++	blk[i].osfhnd = (intptr_t)INVALID_HANDLE_VALUE;
++	InitializeCriticalSection(&blk[i].lock);
++	blk[i].lockinitflag = 1;
++    }
++    __pioinfo[fd >> IOINFO_L2E] = blk;
++    return 1;
++}
++
++/* allocate the lowest free descriptor >= minfd, marked open */
++static int
++wce_alloc_fd(int minfd)
++{
++    int fd;
++    wce_lowio_init();
++    EnterCriticalSection(&wce_fd_lock);
++    for (fd = minfd; fd < WCE_MAXFD; fd++) {
++	if (!wce_ensure_block(fd)) break;
++	if (!(_osfile(fd) & FOPEN)) {
++	    _osfile(fd) = FOPEN;
++	    _osfhnd(fd) = (intptr_t)INVALID_HANDLE_VALUE;
++	    LeaveCriticalSection(&wce_fd_lock);
++	    return fd;
++	}
++    }
++    LeaveCriticalSection(&wce_fd_lock);
++    errno = EMFILE;
++    return -1;
++}
++
++static int
++wce_open_osfhandle(intptr_t h, int flags)
++{
++    int fd = wce_alloc_fd(0);
++    if (fd < 0) return -1;
++    _osfhnd(fd) = h;
++    _osfile(fd) = FOPEN | ((flags & O_APPEND) ? FAPPEND : 0);
++    return fd;
++}
++
++static intptr_t
++wce_get_osfhandle(int fd)
++{
++    if (!wce_valid_fd(fd)) {
++	errno = EBADF;
++	return -1;
++    }
++    return _osfhnd(fd);
++}
++
++/* is HANDLE h referenced by a descriptor other than fd? */
++static int
++wce_handle_shared(int fd, intptr_t h)
++{
++    int i;
++    for (i = 0; i < WCE_MAXFD; i++) {
++	if (!__pioinfo[i >> IOINFO_L2E]) {
++	    i += IOINFO_ARRAY_ELTS - 1;
++	    continue;
++	}
++	if (i != fd && (_osfile(i) & FOPEN) && _osfhnd(i) == h) return 1;
++    }
++    return 0;
++}
++
++static int
++wce_close(int fd)
++{
++    intptr_t h;
++    int ret = 0;
++    if (!wce_valid_fd(fd)) {
++	errno = EBADF;
++	return -1;
++    }
++    wce_lowio_init();
++    EnterCriticalSection(&wce_fd_lock);
++    h = _osfhnd(fd);
++    if ((HANDLE)h != INVALID_HANDLE_VALUE && !wce_handle_shared(fd, h)) {
++	if (!CloseHandle((HANDLE)h)) {
++	    errno = map_errno(GetLastError());
++	    ret = -1;
++	}
++    }
++    _osfhnd(fd) = (intptr_t)INVALID_HANDLE_VALUE;
++    _osfile(fd) = 0;
++    LeaveCriticalSection(&wce_fd_lock);
++    return ret;
++}
++
++static int
++wce_read(int fd, void *buf, unsigned int size)
++{
++    DWORD n = 0;
++    HANDLE h = (HANDLE)wce_get_osfhandle(fd);
++    if (h == (HANDLE)-1) {
++	if (!wce_valid_fd(fd)) return -1;
++	return 0;		/* null device */
++    }
++    if (_osfile(fd) & FEOFLAG) return 0;
++    if (!ReadFile(h, buf, size, &n, NULL)) {
++	DWORD e = GetLastError();
++	if (e == ERROR_BROKEN_PIPE || e == ERROR_HANDLE_EOF) return 0;
++	errno = map_errno(e);
++	return -1;
++    }
++    return (int)n;
++}
++
++static int
++wce_write(int fd, const void *buf, unsigned int size)
++{
++    DWORD n = 0;
++    HANDLE h = (HANDLE)wce_get_osfhandle(fd);
++    if (h == (HANDLE)-1) {
++	if (!wce_valid_fd(fd)) return -1;
++	return (int)size;	/* null device */
++    }
++    if (_osfile(fd) & FAPPEND) SetFilePointer(h, 0, NULL, FILE_END);
++    if (!WriteFile(h, buf, size, &n, NULL)) {
++	errno = map_errno(GetLastError());
++	return -1;
++    }
++    return (int)n;
++}
++
++static __int64
++wce_lseeki64(int fd, __int64 ofs, int whence)
++{
++    LONG hi = (LONG)(ofs >> 32);
++    DWORD lo, method;
++    HANDLE h = (HANDLE)wce_get_osfhandle(fd);
++    if (h == (HANDLE)-1) {
++	if (!wce_valid_fd(fd)) return -1;
++	return 0;
++    }
++    switch (whence) {
++      case SEEK_SET: method = FILE_BEGIN; break;
++      case SEEK_CUR: method = FILE_CURRENT; break;
++      case SEEK_END: method = FILE_END; break;
++      default: errno = EINVAL; return -1;
++    }
++    SetLastError(NO_ERROR);
++    lo = SetFilePointer(h, (LONG)ofs, &hi, method);
++    if (lo == 0xFFFFFFFF && GetLastError() != NO_ERROR) {
++	errno = map_errno(GetLastError());
++	return -1;
++    }
++    _osfile(fd) &= ~FEOFLAG;
++    return ((__int64)(DWORD)hi << 32) | lo;
++}
++
++int
++rb_w32_wce_dup2(int oldfd, int newfd)
++{
++    if (!wce_valid_fd(oldfd) || newfd < 0 || newfd >= WCE_MAXFD) {
++	errno = EBADF;
++	return -1;
++    }
++    if (oldfd == newfd) return newfd;
++    if (wce_valid_fd(newfd)) wce_close(newfd);
++    wce_lowio_init();
++    EnterCriticalSection(&wce_fd_lock);
++    if (!wce_ensure_block(newfd)) {
++	LeaveCriticalSection(&wce_fd_lock);
++	errno = ENOMEM;
++	return -1;
++    }
++    LeaveCriticalSection(&wce_fd_lock);
++    _osfhnd(newfd) = _osfhnd(oldfd);
++    _osfile(newfd) = _osfile(oldfd) & ~FNOINHERIT;
++    return newfd;
++}
++
++int
++rb_w32_wce_dup(int fd)
++{
++    int newfd;
++    if (!wce_valid_fd(fd)) {
++	errno = EBADF;
++	return -1;
++    }
++    newfd = wce_alloc_fd(0);
++    if (newfd < 0) return -1;
++    _osfhnd(newfd) = _osfhnd(fd);
++    _osfile(newfd) = _osfile(fd) & ~FNOINHERIT;
++    return newfd;
++}
++
++/* Windows CE has no "NUL" device */
++static int
++wce_is_null_device(const WCHAR *file)
++{
++    return file && (_wcsicmp(file, L"NUL") == 0 || _wcsicmp(file, L"\\NUL") == 0);
++}
++
++static int
++wce_wopen(const WCHAR *file, int oflag, int pmode)
++{
++    if (wce_is_null_device(file)) {
++	return wce_open_osfhandle((intptr_t)INVALID_HANDLE_VALUE, 0);
++    }
++    /* no text mode translation on CE */
++    return w32_wopen(file, (oflag & ~O_TEXT) | O_BINARY, pmode);
++}
++
++static int
++wce_open(const char *file, int oflag, ...)
++{
++    WCHAR wfile[MAX_PATH];
++    int pmode = 0;
++    va_list ap;
++    if (oflag & O_CREAT) {
++	va_start(ap, oflag);
++	pmode = va_arg(ap, int);
++	va_end(ap);
++    }
++    if (!MultiByteToWideChar(CP_UTF8, 0, file, -1, wfile, MAX_PATH)) {
++	errno = ENAMETOOLONG;
++	return -1;
++    }
++    return wce_wopen(wfile, oflag, pmode);
++}
++
++static int
++wce_wchmod(const WCHAR *path, int mode)
++{
++    WCE_FULLPATH(path);
++    DWORD attr = GetFileAttributesW(path);
++    if (attr == (DWORD)-1) {
++	errno = map_errno(GetLastError());
++	return -1;
++    }
++    if (mode & S_IWRITE) attr &= ~FILE_ATTRIBUTE_READONLY;
++    else attr |= FILE_ATTRIBUTE_READONLY;
++    if (!SetFileAttributesW(path, attr)) {
++	errno = map_errno(GetLastError());
++	return -1;
++    }
++    return 0;
++}
++#define WCE_MAXFILE 64
++static struct { FILE *f; int fd; } wce_files[WCE_MAXFILE];
++
++int
++rb_w32_wce_fileno(FILE *f)
++{
++    int i;
++    if (f == stdin) return 0;
++    if (f == stdout) return 1;
++    if (f == stderr) return 2;
++    for (i = 0; i < WCE_MAXFILE; i++) {
++	if (wce_files[i].f == f) return wce_files[i].fd;
++    }
++    errno = EBADF;
++    return -1;
++}
++
++#undef fdopen
++FILE *
++rb_w32_wce_fdopen(int fd, const char *mode)
++{
++    FILE *f;
++    int i;
++    intptr_t h;
++    switch (fd) {
++      case 0: return stdin;
++      case 1: return stdout;
++      case 2: return stderr;
++    }
++    h = wce_get_osfhandle(fd);
++    if (h == -1 || (HANDLE)h == INVALID_HANDLE_VALUE) {
++	errno = EBADF;
++	return NULL;
++    }
++    for (i = 0; i < WCE_MAXFILE && wce_files[i].f; i++);
++    if (i == WCE_MAXFILE) {
++	errno = EMFILE;
++	return NULL;
++    }
++    f = fdopen((int)h, mode);	/* mingw32ce: descriptor == HANDLE */
++    if (f) {
++	wce_files[i].f = f;
++	wce_files[i].fd = fd;
++    }
++    return f;
++}
++#define fdopen(fd, m) rb_w32_wce_fdopen(fd, m)
++
++/* fclose() of an fdopen()ed FILE closes the HANDLE itself */
++static int
++wce_fclose(FILE *fp)
++{
++    int i, fd = -1;
++    if (fp == stdin || fp == stdout || fp == stderr) return fflush(fp);
++    for (i = 0; i < WCE_MAXFILE; i++) {
++	if (wce_files[i].f == fp) {
++	    fd = wce_files[i].fd;
++	    wce_files[i].f = NULL;
++	    break;
++	}
++    }
++    if (fd >= 0 && wce_valid_fd(fd) && !wce_handle_shared(fd, _osfhnd(fd))) {
++	_osfhnd(fd) = (intptr_t)INVALID_HANDLE_VALUE;
++	_osfile(fd) = 0;
++    }
++    return fclose(fp);
++}
++
++int
++eof(int fd)
++{
++    HANDLE h = (HANDLE)wce_get_osfhandle(fd);
++    DWORD size, pos;
++    if (h == (HANDLE)-1) return wce_valid_fd(fd) ? 1 : -1;
++    size = GetFileSize(h, NULL);
++    pos = SetFilePointer(h, 0, NULL, FILE_CURRENT);
++    if (size == 0xFFFFFFFF || pos == 0xFFFFFFFF) return 1;
++    return pos >= size;
++}
++
++int
++_commit(int fd)
++{
++    HANDLE h = (HANDLE)wce_get_osfhandle(fd);
++    if (h == (HANDLE)-1) return wce_valid_fd(fd) ? 0 : -1;
++    return FlushFileBuffers(h) ? 0 : -1;
++}
++#endif /* UNDER_CE */
++
+ static int is_socket(SOCKET);
+ static int is_console(SOCKET);
+ 
+@@ -2723,6 +3139,13 @@ rb_w32_open_osfhandle(intptr_t osfhandle, int flags)
+ static void
+ init_stdhandle(void)
+ {
++#ifdef UNDER_CE
++    int fd;
++    for (fd = 0; fd <= 2; fd++) {
++	if (wce_alloc_fd(fd) != fd) break;
++    }
++    return;
++#endif
+     int nullfd = -1;
+     int keep = 0;
+ #define open_null(fd)						\
+@@ -4173,6 +4596,11 @@ static cilnA_t pConvertInterfaceLuidToNameA = (cilnA_t)-1;
+ int
+ getifaddrs(struct ifaddrs **ifap)
+ {
++#ifdef UNDER_CE
++    *ifap = NULL;
++    errno = ENOSYS;
++    return -1;
++#else
+     ULONG size = 0;
+     ULONG ret;
+     IP_ADAPTER_ADDRESSES *root, *addr;
+@@ -4254,6 +4682,7 @@ getifaddrs(struct ifaddrs **ifap)
+ 
+     ruby_xfree(root);
+     return 0;
++#endif
+ }
+ 
+ /* License: Ruby's */
+@@ -4984,6 +5413,8 @@ kill(int pid, int sig)
+ static int
+ wlink(const WCHAR *from, const WCHAR *to)
+ {
++    WCE_FULLPATH(from);
++    WCE_FULLPATH(to);
+     if (!CreateHardLinkW(to, from, NULL)) {
+ 	errno = map_errno(GetLastError());
+ 	return -1;
+@@ -5366,6 +5797,8 @@ get_attr_vsn(const WCHAR *path, DWORD *atts, DWORD *vsn)
+ static int
+ wrename(const WCHAR *oldpath, const WCHAR *newpath)
+ {
++    WCE_FULLPATH(oldpath);
++    WCE_FULLPATH(newpath);
+     int res = 0;
+     DWORD oldatts = 0, newatts = (DWORD)-1;
+     DWORD oldvsn = 0, newvsn = 0, e;
+@@ -5523,7 +5956,7 @@ rb_w32_fstati128(int fd, struct stati128 *st)
+     return ret;
+ }
+ 
+-#if !defined FILE_INVALID_FILE_ID && !defined __MINGW32__
++#if !defined FILE_INVALID_FILE_ID && (!defined __MINGW32__ || defined UNDER_CE)
+ typedef struct {
+     BYTE  Identifier[16];
+ } FILE_ID_128;
+@@ -5806,6 +6239,7 @@ rb_w32_stat(const char *path, struct stat *st)
+ static int
+ wstati128(const WCHAR *path, struct stati128 *st, BOOL lstat)
+ {
++    WCE_FULLPATH(path);
+     WCHAR *buf1;
+     int ret, size;
+     VALUE v;
+@@ -6244,7 +6678,11 @@ rb_w32_dup2(int oldfd, int newfd)
+     int ret;
+ 
+     if (oldfd == newfd) return newfd;
++#ifdef UNDER_CE
++    ret = rb_w32_wce_dup2(oldfd, newfd);
++#else
+     ret = dup2(oldfd, newfd);
++#endif
+     if (ret < 0) return ret;
+     set_new_std_fd(newfd);
+     return newfd;
+@@ -6274,6 +6712,7 @@ rb_w32_uopen(const char *file, int oflag, ...)
+ static int
+ check_if_wdir(const WCHAR *wfile)
+ {
++    WCE_FULLPATH(wfile);
+     DWORD attr = GetFileAttributesW(wfile);
+     if (attr == (DWORD)-1L ||
+ 	!(attr & FILE_ATTRIBUTE_DIRECTORY) ||
+@@ -6323,6 +6762,7 @@ rb_w32_wopen(const WCHAR *file, int oflag, ...)
+ static int
+ w32_wopen(const WCHAR *file, int oflag, int pmode)
+ {
++    WCE_FULLPATH(file);
+     char flags = 0;
+     int fd;
+     DWORD access;
+@@ -6441,9 +6881,13 @@ w32_wopen(const WCHAR *file, int oflag, int pmode)
+ 
+     /* allocate a C Runtime file handle */
+     RUBY_CRITICAL {
++#ifdef UNDER_CE
++	fd = wce_alloc_fd(0);
++#else
+ 	h = CreateFile("NUL", 0, 0, NULL, OPEN_ALWAYS, 0, NULL);
+ 	fd = _open_osfhandle((intptr_t)h, 0);
+ 	CloseHandle(h);
++#endif
+     }
+     if (fd == -1) {
+ 	errno = EMFILE;
+@@ -6496,6 +6940,9 @@ w32_wopen(const WCHAR *file, int oflag, int pmode)
+ int
+ rb_w32_fclose(FILE *fp)
+ {
++#ifdef UNDER_CE
++    return wce_fclose(fp);
++#endif
+     int fd = fileno(fp);
+     SOCKET sock = TO_SOCKET(fd);
+     int save_errno = errno;
+@@ -7111,6 +7558,11 @@ rb_w32_read(int fd, void *buf, size_t size)
+ 	return -1;
+     }
+ 
++#ifdef UNDER_CE
++    /* no overlapped I/O on CE */
++    return _read(fd, buf, size);
++#endif
++
+     if (_osfile(fd) & FTEXT) {
+ 	return _read(fd, buf, size);
+     }
+@@ -7247,6 +7699,11 @@ rb_w32_write(int fd, const void *buf, size_t size)
+ 	return -1;
+     }
+ 
++#ifdef UNDER_CE
++    /* no overlapped I/O on CE */
++    return _write(fd, buf, size);
++#endif
++
+     if ((_osfile(fd) & FTEXT) &&
+         (!(_osfile(fd) & FPIPE) || fd == fileno(stdout) || fd == fileno(stderr))) {
+ 	ssize_t w = _write(fd, buf, size);
+@@ -7426,6 +7883,7 @@ timespec_to_filetime(const struct timespec *ts, FILETIME *ft)
+ static int
+ wutimensat(int dirfd, const WCHAR *path, const struct timespec *times, int flags)
+ {
++    WCE_FULLPATH(path);
+     HANDLE hFile;
+     FILETIME atime, mtime;
+     struct stati128 stat;
+@@ -7580,6 +8038,7 @@ rb_w32_uchdir(const char *path)
+ static int
+ wmkdir(const WCHAR *wpath, int mode)
+ {
++    WCE_FULLPATH(wpath);
+     int ret = -1;
+ 
+     RUBY_CRITICAL do {
+@@ -7628,6 +8087,7 @@ rb_w32_mkdir(const char *path, int mode)
+ static int
+ wrmdir(const WCHAR *wpath)
+ {
++    WCE_FULLPATH(wpath);
+     int ret = 0;
+     RUBY_CRITICAL {
+ 	const DWORD attr = GetFileAttributesW(wpath);
+@@ -7677,6 +8137,7 @@ rb_w32_urmdir(const char *path)
+ static int
+ wunlink(const WCHAR *path)
+ {
++    WCE_FULLPATH(path);
+     int ret = 0;
+     const DWORD SYMLINKD = FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY;
+     RUBY_CRITICAL {
+diff --git a/win32/wince.c b/win32/wince.c
+new file mode 100644
+index 0000000..d669305
+--- /dev/null
++++ b/win32/wince.c
+@@ -0,0 +1,450 @@
++/*
++ *  win32/wince.c - Windows CE support
++ *
++ *  Windows CE lacks a number of Win32 and C runtime functions that the
++ *  win32 port uses.  This file provides them, mostly as stubs reporting
++ *  "not supported".  CE has no current directory; the one emulated by
++ *  wincehelper (GetCurrentDirectoryW/SetCurrentDirectoryW) is used, so
++ *  it is shared with the host application.
++ */
++
++#ifdef UNDER_CE
++
++#include <windows.h>
++#include <shlobj.h>
++#include <stdlib.h>
++#include <string.h>
++#include <errno.h>
++#include <time.h>
++#include <sys/types.h>
++#include <stdint.h>
++#include <wincon.h>
++
++const char *wceh_cwd_ptr(void);
++int wceh_cwd_set(const char *dirname);
++
++/* ---- current directory ---- */
++
++static int
++wce_isdirsep(WCHAR c)
++{
++    return c == L'\\' || c == L'/';
++}
++
++/* Make PATH absolute against the emulated current directory and
++   normalize it ('/' -> '\\', "." and ".." removed).  Returns BUF. */
++const WCHAR *
++rb_w32_wce_fullpath(const WCHAR *path, WCHAR *buf, size_t size)
++{
++    WCHAR tmp[MAX_PATH * 2];
++    const WCHAR *s;
++    WCHAR *d, *root;
++    size_t n = 0;
++
++    if (!path) return path;
++    if (!wce_isdirsep(path[0])) {
++	n = MultiByteToWideChar(CP_UTF8, 0, wceh_cwd_ptr(), -1, tmp, MAX_PATH);
++	if (n) n--;
++	if (n && !wce_isdirsep(tmp[n - 1])) tmp[n++] = L'\\';
++    }
++    if (n + wcslen(path) + 1 > sizeof(tmp) / sizeof(WCHAR)) return path;
++    wcscpy(tmp + n, path);
++
++    /* normalize into buf */
++    if (size < 2) return path;
++    d = root = buf;
++    *d++ = L'\\';
++    for (s = tmp; *s; ) {
++	const WCHAR *e;
++	size_t len;
++	while (wce_isdirsep(*s)) s++;
++	if (!*s) break;
++	for (e = s; *e && !wce_isdirsep(*e); e++);
++	len = e - s;
++	if (len == 1 && s[0] == L'.') {
++	    /* skip */
++	}
++	else if (len == 2 && s[0] == L'.' && s[1] == L'.') {
++	    if (d > root + 1) {
++		d--;		/* the separator */
++		while (d > root + 1 && d[-1] != L'\\') d--;
++	    }
++	}
++	else {
++	    if ((size_t)(d - buf) + len + 2 > size) return path;
++	    if (d > root + 1) *d++ = L'\\';
++	    memcpy(d, s, len * sizeof(WCHAR));
++	    d += len;
++	}
++	s = e;
++    }
++    if (d > root + 1 && d[-1] == L'\\') d--;
++    *d = L'\0';
++    return buf;
++}
++
++int
++_wchdir(const WCHAR *path)
++{
++    /* wincehelper keeps the emulated current directory */
++    if (!SetCurrentDirectoryW(path)) {
++	errno = ENOENT;
++	return -1;
++    }
++    return 0;
++}
++
++int
++_getdrive(void)
++{
++    return 0;
++}
++
++DWORD WINAPI
++GetFullPathNameW(LPCWSTR path, DWORD len, LPWSTR buf, LPWSTR *filepart)
++{
++    WCHAR full[MAX_PATH * 2];
++    const WCHAR *p = rb_w32_wce_fullpath(path, full, MAX_PATH * 2);
++    DWORD n = wcslen(p);
++    if (len <= n) return n + 1;
++    wcscpy(buf, p);
++    if (filepart) {
++	WCHAR *s = wcsrchr(buf, L'\\');
++	*filepart = s && s[1] ? s + 1 : NULL;
++    }
++    return n;
++}
++
++UINT WINAPI
++GetSystemWindowsDirectoryW(LPWSTR buf, UINT len)
++{
++    static const WCHAR dir[] = L"\\Windows";
++    if (len < sizeof(dir) / sizeof(WCHAR)) return sizeof(dir) / sizeof(WCHAR);
++    wcscpy(buf, dir);
++    return sizeof(dir) / sizeof(WCHAR) - 1;
++}
++
++DWORD WINAPI
++GetLogicalDrives(void)
++{
++    return 0;
++}
++
++UINT WINAPI
++GetDriveTypeW(LPCWSTR root)
++{
++    return DRIVE_FIXED;
++}
++
++BOOL WINAPI
++MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD flags)
++{
++    if ((flags & MOVEFILE_REPLACE_EXISTING) &&
++	GetFileAttributesW(to) != (DWORD)-1) {
++	if (!DeleteFileW(to)) return FALSE;
++    }
++    return MoveFileW(from, to);
++}
++
++BOOL WINAPI
++CreateHardLinkW(LPCWSTR link, LPCWSTR target, LPSECURITY_ATTRIBUTES sa)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++}
++
++/* ---- files ---- */
++
++BOOL WINAPI
++LockFileEx(HANDLE h, DWORD flags, DWORD reserved, DWORD lo, DWORD hi, LPOVERLAPPED ov)
++{
++    return TRUE;
++}
++
++BOOL WINAPI
++UnlockFileEx(HANDLE h, DWORD reserved, DWORD lo, DWORD hi, LPOVERLAPPED ov)
++{
++    return TRUE;
++}
++
++BOOL WINAPI
++UnlockFile(HANDLE h, DWORD olo, DWORD ohi, DWORD lo, DWORD hi)
++{
++    return TRUE;
++}
++
++BOOL WINAPI
++CancelIo(HANDLE h)
++{
++    return TRUE;
++}
++
++BOOL WINAPI
++GetOverlappedResult(HANDLE h, LPOVERLAPPED ov, LPDWORD n, BOOL wait)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++}
++
++BOOL WINAPI
++GetHandleInformation(HANDLE h, LPDWORD flags)
++{
++    *flags = 0;
++    return TRUE;
++}
++
++BOOL WINAPI
++SetHandleInformation(HANDLE h, DWORD mask, DWORD flags)
++{
++    return TRUE;
++}
++
++HANDLE WINAPI
++CreateNamedPipeW(LPCWSTR name, DWORD om, DWORD pm, DWORD n, DWORD out, DWORD in,
++		 DWORD timeout, LPSECURITY_ATTRIBUTES sa)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return INVALID_HANDLE_VALUE;
++}
++
++BOOL WINAPI
++GetNamedPipeHandleStateW(HANDLE h, LPDWORD state, LPDWORD n, LPDWORD max,
++			 LPDWORD timeout, LPWSTR user, DWORD size)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++}
++
++BOOL WINAPI
++SetNamedPipeHandleState(HANDLE h, LPDWORD mode, LPDWORD max, LPDWORD timeout)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++}
++
++BOOL WINAPI
++PeekNamedPipe(HANDLE h, LPVOID buf, DWORD size, LPDWORD read, LPDWORD avail, LPDWORD left)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++}
++
++/* ---- console: none on CE ---- */
++
++HANDLE WINAPI
++GetStdHandle(DWORD n)
++{
++    return INVALID_HANDLE_VALUE;
++}
++
++BOOL WINAPI
++SetStdHandle(DWORD n, HANDLE h)
++{
++    return TRUE;
++}
++
++UINT WINAPI
++GetConsoleCP(void)
++{
++    return 0;
++}
++
++BOOL WINAPI
++GetConsoleMode(HANDLE h, LPDWORD mode)
++{
++    SetLastError(ERROR_INVALID_HANDLE);
++    return FALSE;
++}
++
++#define WCE_NO_CONSOLE(decl) \
++    BOOL WINAPI decl { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
++
++WCE_NO_CONSOLE(SetConsoleCursorPosition(HANDLE h, COORD c))
++WCE_NO_CONSOLE(SetConsoleCursorInfo(HANDLE h, const CONSOLE_CURSOR_INFO *i))
++WCE_NO_CONSOLE(GetConsoleCursorInfo(HANDLE h, PCONSOLE_CURSOR_INFO i))
++WCE_NO_CONSOLE(SetConsoleTextAttribute(HANDLE h, WORD a))
++WCE_NO_CONSOLE(GetConsoleScreenBufferInfo(HANDLE h, PCONSOLE_SCREEN_BUFFER_INFO i))
++WCE_NO_CONSOLE(PeekConsoleInputW(HANDLE h, PINPUT_RECORD r, DWORD l, LPDWORD n))
++WCE_NO_CONSOLE(ReadConsoleInputW(HANDLE h, PINPUT_RECORD r, DWORD l, LPDWORD n))
++WCE_NO_CONSOLE(FillConsoleOutputCharacterW(HANDLE h, WCHAR c, DWORD l, COORD p, LPDWORD n))
++WCE_NO_CONSOLE(FillConsoleOutputAttribute(HANDLE h, WORD a, DWORD l, COORD p, LPDWORD n))
++WCE_NO_CONSOLE(GenerateConsoleCtrlEvent(DWORD e, DWORD g))
++
++/* ---- process, user, environment ---- */
++
++BOOL WINAPI
++GetProcessTimes(HANDLE h, LPFILETIME c, LPFILETIME e, LPFILETIME k, LPFILETIME u)
++{
++    return GetThreadTimes(GetCurrentThread(), c, e, k, u);
++}
++
++DWORD WINAPI
++GetThreadId(HANDLE h)
++{
++    /* thread handles are thread ids on CE */
++    return (DWORD)h;
++}
++
++BOOL WINAPI
++GetUserNameW(LPWSTR buf, LPDWORD len)
++{
++    SetLastError(ERROR_NOT_SUPPORTED);
++    return FALSE;
++}
++
++LPTOP_LEVEL_EXCEPTION_FILTER WINAPI
++SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f)
++{
++    return NULL;
++}
++
++PVOID WINAPI
++ImageDirectoryEntryToData(PVOID base, BOOLEAN image, USHORT entry, PULONG size)
++{
++    return NULL;
++}
++
++static WCHAR wce_empty_env[2];
++
++LPWCH WINAPI
++GetEnvironmentStringsW(void)
++{
++    return wce_empty_env;
++}
++
++BOOL WINAPI
++FreeEnvironmentStringsW(LPWCH env)
++{
++    return TRUE;
++}
++
++int
++_wputenv(const WCHAR *str)
++{
++    WCHAR name[256];
++    const WCHAR *eq = wcschr(str, L'=');
++    size_t n;
++    if (!eq || (n = eq - str) >= 256) {
++	errno = EINVAL;
++	return -1;
++    }
++    memcpy(name, str, n * sizeof(WCHAR));
++    name[n] = L'\0';
++    return SetEnvironmentVariableW(name, eq[1] ? eq + 1 : NULL) ? 0 : -1;
++}
++
++int
++system(const char *cmd)
++{
++    if (!cmd) return 0;		/* no command processor */
++    errno = ENOSYS;
++    return -1;
++}
++
++HRESULT WINAPI
++SHGetSpecialFolderLocation(HWND hwnd, int folder, LPITEMIDLIST *pidl)
++{
++    return E_NOTIMPL;
++}
++
++BOOL WINAPI
++SHGetPathFromIDListW(const void *pidl, LPWSTR path)
++{
++    return FALSE;
++}
++
++HRESULT WINAPI
++SHGetMalloc(LPMALLOC *m)
++{
++    return E_NOTIMPL;
++}
++
++/* ---- code pages ---- */
++
++BOOL WINAPI
++AreFileApisANSI(void)
++{
++    return TRUE;
++}
++
++LPSTR WINAPI
++CharNextExA(WORD cp, LPCSTR p, DWORD flags)
++{
++    if (!*p) return (LPSTR)p;
++    if (IsDBCSLeadByteEx(cp, (BYTE)*p) && p[1]) return (LPSTR)p + 2;
++    return (LPSTR)p + 1;
++}
++
++/* ---- time ---- */
++
++void WINAPI
++GetSystemTimeAsFileTime(LPFILETIME ft)
++{
++    SYSTEMTIME st;
++    GetSystemTime(&st);
++    SystemTimeToFileTime(&st, ft);
++}
++
++BOOL WINAPI
++SystemTimeToTzSpecificLocalTime(LPTIME_ZONE_INFORMATION tz, LPSYSTEMTIME utc, LPSYSTEMTIME local)
++{
++    FILETIME fu, fl;
++    if (!SystemTimeToFileTime(utc, &fu)) return FALSE;
++    if (!FileTimeToLocalFileTime(&fu, &fl)) return FALSE;
++    return FileTimeToSystemTime(&fl, local);
++}
++
++void
++tzset(void)
++{
++}
++
++clock_t
++clock(void)
++{
++    static DWORD start;
++    if (!start) start = GetTickCount();
++    return (clock_t)((GetTickCount() - start) * (CLOCKS_PER_SEC / 1000.0));
++}
++
++/* ---- misc C runtime ---- */
++
++static int wce_umask_value = 022;
++
++int
++umask(int mask)
++{
++    int old = wce_umask_value;
++    wce_umask_value = mask;
++    return old;
++}
++
++void *
++__mingw_aligned_malloc(size_t size, size_t align)
++{
++    char *p, *a;
++    if (align < sizeof(void *)) align = sizeof(void *);
++    p = malloc(size + align + sizeof(void *));
++    if (!p) return NULL;
++    a = (char *)(((uintptr_t)p + sizeof(void *) + align - 1) & ~(uintptr_t)(align - 1));
++    ((void **)a)[-1] = p;
++    return a;
++}
++
++void
++__mingw_aligned_free(void *p)
++{
++    if (p) free(((void **)p)[-1]);
++}
++
++#endif /* UNDER_CE */
++
++#ifdef UNDER_CE
++DWORD
++rb_w32_wce_GetFileType(HANDLE h)
++{
++    /* everything Ruby opens on CE is a disk file */
++    if (h == INVALID_HANDLE_VALUE || h == NULL) return FILE_TYPE_UNKNOWN;
++    return FILE_TYPE_DISK;
++}
++#endif

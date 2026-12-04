@@ -77,6 +77,19 @@ LHASA_VERSION=0.5.0
 LHASA_URL=https://github.com/fragglet/lhasa/releases/download/v${LHASA_VERSION}/lhasa-${LHASA_VERSION}.tar.gz
 LHASA_SHA256=bf8785c70609d21eb62b7dae7894f138888f889d3ce97868d502f6e13a792b1c
 
+LIBXMP_VERSION=4.7.4
+LIBXMP_URL=https://github.com/libxmp/libxmp/releases/download/libxmp-${LIBXMP_VERSION}/libxmp-${LIBXMP_VERSION}.tar.gz
+LIBXMP_SHA256=a25583aa3b031c78ba0b4e83387fa596fb05742622e60f60d1540ee2af79b8d9
+
+NLOHMANN_JSON_VERSION=3.12.0
+NLOHMANN_JSON_URL=https://github.com/nlohmann/json/releases/download/v${NLOHMANN_JSON_VERSION}/json.tar.xz
+NLOHMANN_JSON_SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+
+# The release tarballs lack the gcem submodule; use git
+FLUIDSYNTH_GIT=https://github.com/FluidSynth/fluidsynth
+FLUIDSYNTH_TAG=v2.6.3
+FLUIDSYNTH_COMMIT=cd8b576ae6d33b805378356e5b33ec9f9c5b2e1b
+
 SDL2_VERSION=2.32.10
 SDL2_URL=https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/SDL2-${SDL2_VERSION}.tar.gz
 SDL2_SHA256=5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165
@@ -85,10 +98,49 @@ LIBLCF_GIT=https://github.com/EasyRPG/liblcf
 LIBLCF_TAG=0.8.1
 LIBLCF_COMMIT=92c4450a1bc1acb58bd02bbb99b57e5036919cdf
 
+# for mkxp-z
+PHYSFS_GIT=https://github.com/icculus/physfs
+PHYSFS_TAG=release-3.2.0
+PHYSFS_COMMIT=eb3383b532c5f74bfeb42ec306ba2cf80eed988c
+
+LIBICONV_VERSION=1.18
+LIBICONV_URL=https://ftp.gnu.org/gnu/libiconv/libiconv-${LIBICONV_VERSION}.tar.gz
+LIBICONV_SHA256=3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8
+
+UCHARDET_VERSION=0.0.8
+UCHARDET_URL=https://www.freedesktop.org/software/uchardet/releases/uchardet-${UCHARDET_VERSION}.tar.xz
+UCHARDET_SHA256=e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+
+SDL2_IMAGE_VERSION=2.8.8
+SDL2_IMAGE_URL=https://github.com/libsdl-org/SDL_image/releases/download/release-${SDL2_IMAGE_VERSION}/SDL2_image-${SDL2_IMAGE_VERSION}.tar.gz
+SDL2_IMAGE_SHA256=2213b56fdaff2220d0e38c8e420cbe1a83c87374190cba8c70af2156097ce30a
+
+SDL2_TTF_VERSION=2.24.0
+SDL2_TTF_URL=https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL2_TTF_VERSION}/SDL2_ttf-${SDL2_TTF_VERSION}.tar.gz
+SDL2_TTF_SHA256=0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd
+
+SDL2_SOUND_VERSION=2.0.4
+SDL2_SOUND_URL=https://github.com/icculus/SDL_sound/releases/download/v${SDL2_SOUND_VERSION}/SDL2_sound-${SDL2_SOUND_VERSION}.tar.gz
+SDL2_SOUND_SHA256=f73f6720dba2e677c0bf70d0c76ca3c96d865d04025e49a8b161711685961931
+
+LIBTHEORA_VERSION=1.2.0
+LIBTHEORA_URL=https://downloads.xiph.org/releases/theora/libtheora-${LIBTHEORA_VERSION}.tar.gz
+LIBTHEORA_SHA256=279327339903b544c28a92aeada7d0dcfd0397b59c2f368cc698ac56f515906e
+
+THEORAPLAY_GIT=https://github.com/icculus/theoraplay
+THEORAPLAY_COMMIT=ec1aad1ee43592f216946cdc03b1ee4c4e1e2e59
+
+RUBY_VERSION=3.1.3
+RUBY_URL=https://cache.ruby-lang.org/pub/ruby/3.1/ruby-${RUBY_VERSION}.tar.gz
+RUBY_SHA256=5ea498a35f4cd15875200a52dde42b6eb179e1264e17d78732c3a57cd1c6ab9e
+
 # The list of components, in build order.  There's a build_FOO
 # function for each of these components
 COMPONENTS=( wincehelper zlib libpng expat fmt pixman freetype libogg libvorbis
-             libsamplerate opus opusfile mpg123 icu inih lhasa sdl2 liblcf )
+             libsamplerate opus opusfile mpg123 icu inih lhasa libxmp
+             nlohmann_json fluidsynth sdl2 liblcf
+             physfs libiconv uchardet sdl2_image sdl2_ttf sdl2_sound
+             libtheora theoraplay ruby )
 COMPONENTS_NUM=${#COMPONENTS[*]}
 
 for ((i=0;i<$COMPONENTS_NUM;i++)); do
@@ -226,6 +278,7 @@ export LDFLAGS="-L${PREFIX}/lib"
 export LIBS="-lwincehelper"
 
 CROSS_CONFIGURE="--host=${TARGET} --prefix=${PREFIX} --disable-shared"
+# cmake_cross SOURCEDIR [ARGS...]; ${EXTRA_CFLAGS} is added to the C flags
 cmake_cross()
 {
     cmake "$@" -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FILE} -DCMAKE_INSTALL_PREFIX=${PREFIX} \
@@ -514,6 +567,47 @@ build_lhasa()
     make install-pkgconfigDATA
 }
 
+build_libxmp()
+{
+    unpack libxmp ${LIBXMP_URL} ${LIBXMP_SHA256} libxmp-${LIBXMP_VERSION}-wince.patch
+    mkdir -p ${OBJ_DIR}/libxmp && cd ${OBJ_DIR}/libxmp
+    cmake_cross ${SRC_DIR}/libxmp -DBUILD_STATIC=ON -DBUILD_SHARED=OFF
+    make ${PARALLELISM}
+    make install
+    # xmp.h declares the API dllimport on Windows unless LIBXMP_STATIC is set
+    sed -i 's/^Cflags: \(.*\)$/Cflags: \1 -DLIBXMP_STATIC/' ${PREFIX}/lib/pkgconfig/libxmp.pc
+}
+
+build_nlohmann_json()
+{
+    unpack nlohmann_json ${NLOHMANN_JSON_URL} ${NLOHMANN_JSON_SHA256} nlohmann_json-${NLOHMANN_JSON_VERSION}-wince.patch
+    mkdir -p ${OBJ_DIR}/nlohmann_json && cd ${OBJ_DIR}/nlohmann_json
+    cmake_cross ${SRC_DIR}/nlohmann_json -DJSON_BuildTests=OFF -DJSON_Install=ON
+    make install
+}
+
+build_fluidsynth()
+{
+    checkout fluidsynth ${FLUIDSYNTH_GIT} ${FLUIDSYNTH_TAG} ${FLUIDSYNTH_COMMIT} fluidsynth-2.6.3-wince.patch
+    git -C ${SRC_DIR}/fluidsynth submodule update -q --init --depth 1 gcem
+    mkdir -p ${OBJ_DIR}/fluidsynth && cd ${OBJ_DIR}/fluidsynth
+    # "embedded" OS abstraction: the default one needs std::thread, which
+    # the CE libstdc++ lacks.  No audio/MIDI drivers: the library is used
+    # as a synthesizer only (EasyRPG Player, mkxp-z).
+    cmake_cross ${SRC_DIR}/fluidsynth -DBUILD_SHARED_LIBS=OFF -Dosal=embedded \
+	-Denable-floats=ON -Denable-threads=OFF -Denable-openmp=OFF \
+	-Denable-network=OFF -Denable-ipv6=OFF -Denable-libsndfile=OFF \
+	-Denable-sdl3=OFF -Denable-readline=OFF -Denable-dsound=OFF \
+	-Denable-wasapi=OFF -Denable-waveout=OFF -Denable-winmidi=OFF \
+	-Denable-native-dls=OFF -Denable-signalsmith=OFF -Denable-aufile=OFF \
+	-Denable-ladspa=OFF -Denable-dbus=OFF -Denable-jack=OFF \
+	-Denable-pulseaudio=OFF -Denable-pipewire=OFF -Denable-alsa=OFF \
+	-Denable-oss=OFF -Denable-midishare=OFF -Denable-systemd=OFF \
+	-Denable-portaudio=OFF -Denable-opensles=OFF -Denable-oboe=OFF
+    make ${PARALLELISM}
+    make install
+}
+
 build_sdl2()
 {
     unpack sdl2 ${SDL2_URL} ${SDL2_SHA256} SDL2-${SDL2_VERSION}-wince.patch
@@ -542,6 +636,169 @@ build_liblcf()
 	-DLIBLCF_ENABLE_TESTS=OFF
     make ${PARALLELISM}
     make install
+}
+
+build_physfs()
+{
+    checkout physfs ${PHYSFS_GIT} ${PHYSFS_TAG} ${PHYSFS_COMMIT} physfs-3.2.0-wince.patch
+    mkdir -p ${OBJ_DIR}/physfs && cd ${OBJ_DIR}/physfs
+    cmake_cross ${SRC_DIR}/physfs -DPHYSFS_BUILD_SHARED=OFF -DPHYSFS_BUILD_TEST=OFF \
+	-DPHYSFS_BUILD_DOCS=OFF
+    make ${PARALLELISM}
+    make install
+}
+
+build_libiconv()
+{
+    unpack libiconv ${LIBICONV_URL} ${LIBICONV_SHA256}
+    mkdir -p ${OBJ_DIR}/libiconv && cd ${OBJ_DIR}/libiconv
+    ${SRC_DIR}/libiconv/configure ${CROSS_CONFIGURE} --disable-nls
+    # the iconv program does not build; install the libraries only
+    make ${PARALLELISM} -C libcharset
+    make -C libcharset install-lib libdir=${PWD}/lib includedir=${PWD}/lib
+    make ${PARALLELISM} -C lib
+    make -C libcharset install
+    make -C lib install
+    cp include/iconv.h.inst ${PREFIX}/include/iconv.h
+}
+
+build_uchardet()
+{
+    unpack uchardet ${UCHARDET_URL} ${UCHARDET_SHA256} uchardet-${UCHARDET_VERSION}-wince.patch
+    mkdir -p ${OBJ_DIR}/uchardet && cd ${OBJ_DIR}/uchardet
+    cmake_cross ${SRC_DIR}/uchardet -DBUILD_SHARED_LIBS=OFF -DBUILD_BINARY=OFF -DBUILD_STATIC=ON
+    make ${PARALLELISM}
+    make install
+}
+
+build_sdl2_image()
+{
+    unpack sdl2_image ${SDL2_IMAGE_URL} ${SDL2_IMAGE_SHA256}
+    mkdir -p ${OBJ_DIR}/sdl2_image && cd ${OBJ_DIR}/sdl2_image
+    # PNG and JPEG through the bundled stb_image
+    cmake_cross ${SRC_DIR}/sdl2_image -DBUILD_SHARED_LIBS=OFF -DSDL2IMAGE_SAMPLES=OFF \
+	-DSDL2IMAGE_TESTS=OFF -DSDL2IMAGE_VENDORED=OFF -DSDL2IMAGE_DEPS_SHARED=OFF \
+	-DSDL2IMAGE_BACKEND_STB=ON -DSDL2IMAGE_AVIF=OFF -DSDL2IMAGE_JXL=OFF \
+	-DSDL2IMAGE_TIF=OFF -DSDL2IMAGE_WEBP=OFF -DSDL2IMAGE_PNG=ON -DSDL2IMAGE_JPG=ON
+    make ${PARALLELISM}
+    make install
+}
+
+build_sdl2_ttf()
+{
+    unpack sdl2_ttf ${SDL2_TTF_URL} ${SDL2_TTF_SHA256}
+    mkdir -p ${OBJ_DIR}/sdl2_ttf && cd ${OBJ_DIR}/sdl2_ttf
+    cmake_cross ${SRC_DIR}/sdl2_ttf -DBUILD_SHARED_LIBS=OFF -DSDL2TTF_SAMPLES=OFF \
+	-DSDL2TTF_VENDORED=OFF -DSDL2TTF_HARFBUZZ=OFF -DSDL2TTF_FREETYPE=ON
+    make ${PARALLELISM}
+    make install
+}
+
+build_sdl2_sound()
+{
+    unpack sdl2_sound ${SDL2_SOUND_URL} ${SDL2_SOUND_SHA256}
+    mkdir -p ${OBJ_DIR}/sdl2_sound && cd ${OBJ_DIR}/sdl2_sound
+    cmake_cross ${SRC_DIR}/sdl2_sound -DSDLSOUND_BUILD_SHARED=OFF -DSDLSOUND_BUILD_STATIC=ON \
+	-DSDLSOUND_BUILD_TEST=OFF -DSDLSOUND_BUILD_DOCS=OFF -DSDLSOUND_DECODER_MIDI=OFF
+    make ${PARALLELISM}
+    make install
+}
+
+build_libtheora()
+{
+    unpack libtheora ${LIBTHEORA_URL} ${LIBTHEORA_SHA256}
+    mkdir -p ${OBJ_DIR}/libtheora && cd ${OBJ_DIR}/libtheora
+    ${SRC_DIR}/libtheora/configure ${CROSS_CONFIGURE} --disable-examples --disable-encode \
+	--disable-asm --disable-spec --disable-doc
+    make ${PARALLELISM} -C lib
+    make -C lib install
+    make -C include install
+    make install-pkgconfigDATA
+}
+
+build_theoraplay()
+{
+    checkout theoraplay ${THEORAPLAY_GIT} "" ${THEORAPLAY_COMMIT}
+    mkdir -p ${OBJ_DIR}/theoraplay && cd ${OBJ_DIR}/theoraplay
+    ${CC} -O2 ${CPPFLAGS} $(${PKG_CONFIG} --cflags theoradec vorbis) \
+	-c ${SRC_DIR}/theoraplay/theoraplay.c -o theoraplay.o
+    rm -f libtheoraplay.a && ${AR} rcs libtheoraplay.a theoraplay.o
+    mkdir -p ${PREFIX}/lib/pkgconfig ${PREFIX}/include
+    cp libtheoraplay.a ${PREFIX}/lib/
+    cp ${SRC_DIR}/theoraplay/theoraplay.h ${PREFIX}/include/
+    cat > ${PREFIX}/lib/pkgconfig/theoraplay.pc << _EOF
+prefix=${PREFIX}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: theoraplay
+Description: Ogg Theora video decoding library
+Version: 0.0.0
+Requires: theoradec vorbis
+Libs: -L\${libdir} -ltheoraplay
+Cflags: -I\${includedir}
+_EOF
+}
+
+build_ruby()
+{
+    # mkxp-z's changes to Ruby (needed by RPG Maker games), then the CE port
+    if [ ! -d ${SRC_DIR}/ruby ]; then
+	unpack ruby ${RUBY_URL} ${RUBY_SHA256} ruby-${RUBY_VERSION}-mkxp-z.patch
+	(cd ${SRC_DIR}/ruby && patch -p1 -s < ${BASE_DIRECTORY}/patches/ruby-${RUBY_VERSION}-wince.patch \
+	    && autoconf)
+    fi
+    mkdir -p ${OBJ_DIR}/ruby && cd ${OBJ_DIR}/ruby
+    # cross builds need a host Ruby (BASERUBY)
+    ${SRC_DIR}/ruby/configure ${CROSS_CONFIGURE} --enable-static --with-static-linked-ext \
+	--disable-install-doc --disable-rubygems --disable-jit-support \
+	--with-baseruby=$(command -v ruby) --with-coroutine=arm32 \
+	--with-out-ext=openssl,readline,dbm,gdbm,fiddle,psych,socket,pty,syslog,io/console,etc,objspace,ripper,win32ole,win32,nkf \
+	ac_cv_func_dup=yes ac_cv_func_dup2=yes
+    # only the static library, encodings and extensions: no ruby.exe
+    make ${PARALLELISM} RUBY_EXP= DLLWRAP=true libarm-msvcrt-ruby310-static.a
+    make ${PARALLELISM} RUBY_EXP= DLLWRAP=true libencs
+    # the final link of ruby.exe fails; the extensions and the list of
+    # them (ext/extinit.c) are complete by then
+    rm -f ext/extinit.c ext/extinit.o
+    make ${PARALLELISM} -k RUBY_EXP= DLLWRAP=true exts || true
+    make RUBY_EXP= DLLWRAP=true enc/encinit.o
+    for e in zlib stringio strscan date digest; do
+	grep -q "Init_${e}\b\|Init_${e}_core\b" ext/extinit.c || { echo "error: ruby extension ${e} not registered" >&2; exit 1; }
+	[ -n "$(find ext/${e} -name '*.a')" ] || { echo "error: ruby extension ${e} not built" >&2; exit 1; }
+    done
+
+    # one archive with the core, extensions and encodings
+    local lib=${PREFIX}/lib/libarm-msvcrt-ruby310-static.a
+    rm -f ${lib}
+    { echo "CREATE ${lib}"
+      echo "ADDLIB libarm-msvcrt-ruby310-static.a"
+      for a in $(find ext -name '*.a' | sort) enc/libenc.a enc/libtrans.a; do echo "ADDLIB ${a}"; done
+      echo "ADDMOD ext/extinit.o"
+      echo "ADDMOD enc/encinit.o"
+      echo "SAVE"; echo "END"; } | ${AR} -M
+    ${RANLIB} ${lib}
+
+    local hdr=${PREFIX}/include/ruby-3.1.0
+    mkdir -p ${hdr}/${TARGET}/ruby
+    cp -r ${SRC_DIR}/ruby/include/ruby.h ${SRC_DIR}/ruby/include/ruby ${hdr}/
+    cp .ext/include/${TARGET}/ruby/config.h ${hdr}/${TARGET}/ruby/
+    mkdir -p ${PREFIX}/lib/pkgconfig
+    cat > ${PREFIX}/lib/pkgconfig/ruby-3.1.pc << _EOF
+prefix=${PREFIX}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+rubyhdrdir=\${includedir}/ruby-3.1.0
+rubyarchhdrdir=\${rubyhdrdir}/${TARGET}
+
+Name: Ruby
+Description: Object Oriented Script Language
+Version: ${RUBY_VERSION}
+Requires.private: zlib wincehelper
+Libs: -L\${libdir} -larm-msvcrt-ruby310-static
+Libs.private: -lws2
+Cflags: -I\${rubyarchhdrdir} -I\${rubyhdrdir}
+_EOF
 }
 
 # Every library is built against wincehelper (A->W shims, errno, ...),

@@ -1,0 +1,12 @@
+diff -ruN a/uchardet.pc.in b/uchardet.pc.in
+--- a/uchardet.pc.in
++++ b/uchardet.pc.in
+@@ -6,5 +6,7 @@
+ Version: @UCHARDET_VERSION@
+ Requires:
+ Libs: -L${libdir} -luchardet
+-Libs.private: -lstdc++
++# uchardet is C++; C++ consumers link libstdc++ through g++ (the toolchain
++# uses -static-libstdc++).  An explicit -lstdc++ would make ld pick
++# libstdc++.dll.a over libstdc++.a and pull in libstdc++-6.dll.
+ Cflags: -I${includedir}/uchardet

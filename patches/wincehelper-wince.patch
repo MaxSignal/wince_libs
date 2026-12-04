@@ -97,10 +97,10 @@ index f70464e..b2f6d05 100644
 +.PHONY: all clean install
 diff --git a/compat.c b/compat.c
 new file mode 100644
-index 0000000..c0376db
+index 0000000..d6a75c9
 --- /dev/null
 +++ b/compat.c
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,431 @@
 +/* compat.c -- implementations for the wincehelper compatibility
 +   headers (errno.h, locale.h, signal.h, direct.h).
 +   Part of wincehelper; same license as wincehelper.  */
@@ -308,6 +308,137 @@ index 0000000..c0376db
 +    return 0;
 +}
 +
++/* Win32 current directory API on top of the emulated one.  Relative
++   paths are resolved against the current directory.  */
++DWORD WINAPI GetCurrentDirectoryW(DWORD len, LPWSTR buf)
++{
++    WCHAR tmp[MAX_PATH];
++    DWORD n;
++    wceh_cwd_init();
++    n = MultiByteToWideChar(CP_UTF8, 0, wceh_cwd_buf, -1, tmp, MAX_PATH);
++    if (n == 0)
++        return 0;
++    n--;
++    if (n > 1 && tmp[n - 1] == L'\\')
++        tmp[--n] = L'\0';
++    if (buf == NULL || len <= n)
++        return n + 1;
++    wcscpy(buf, tmp);
++    return n;
++}
++
++BOOL WINAPI SetCurrentDirectoryW(LPCWSTR path)
++{
++    WCHAR full[MAX_PATH * 2];
++    char mb[MAX_PATH * 3];
++    DWORD attr;
++    size_t n = 0;
++
++    if (path == NULL || path[0] == L'\0') {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (path[0] != L'\\' && path[0] != L'/') {
++        wceh_cwd_init();
++        n = MultiByteToWideChar(CP_UTF8, 0, wceh_cwd_buf, -1, full, MAX_PATH);
++        if (n)
++            n--;
++        if (n && full[n - 1] != L'\\')
++            full[n++] = L'\\';
++    }
++    if (n + wcslen(path) + 2 > sizeof(full) / sizeof(full[0])) {
++        SetLastError(ERROR_FILENAME_EXCED_RANGE);
++        return FALSE;
++    }
++    wcscpy(full + n, path);
++    for (n = 0; full[n]; n++)
++        if (full[n] == L'/')
++            full[n] = L'\\';
++    while (n > 1 && full[n - 1] == L'\\')
++        full[--n] = L'\0';
++    attr = GetFileAttributesW(full);
++    if (attr == (DWORD)-1 || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
++        SetLastError(ERROR_PATH_NOT_FOUND);
++        return FALSE;
++    }
++    full[n++] = L'\\';
++    full[n] = L'\0';
++    if (!WideCharToMultiByte(CP_UTF8, 0, full, -1, mb, sizeof(mb), NULL, NULL)) {
++        SetLastError(ERROR_FILENAME_EXCED_RANGE);
++        return FALSE;
++    }
++    return wceh_cwd_set(mb) == 0;
++}
++
++/* CE has no current directory, so relative paths given to the C runtime
++   would refer to the root.  Resolve them against the emulated one.  The
++   coredll functions are looked up at run time, as linking their import
++   stubs would clash with these definitions.  */
++static int wceh_fullpath_w(const wchar_t *path, wchar_t *out, size_t outlen)
++{
++    size_t n = 0, i;
++    if (path[0] != L'\\' && path[0] != L'/') {
++        wceh_cwd_init();
++        n = MultiByteToWideChar(CP_UTF8, 0, wceh_cwd_buf, -1, out, (int)outlen);
++        if (n == 0)
++            return 0;
++        n--;
++        if (n && out[n - 1] != L'\\' && n + 1 < outlen)
++            out[n++] = L'\\';
++        /* "./foo" */
++        while (path[0] == L'.' && (path[1] == L'\\' || path[1] == L'/'))
++            path += 2;
++    }
++    if (n + wcslen(path) + 1 > outlen)
++        return 0;
++    wcscpy(out + n, path);
++    for (i = 0; out[i]; i++)
++        if (out[i] == L'/')
++            out[i] = L'\\';
++    return 1;
++}
++
++typedef FILE *(*wceh_wfopen_t)(const wchar_t *, const wchar_t *);
++
++static wceh_wfopen_t wceh_real_wfopen(void)
++{
++    static wceh_wfopen_t fn;
++    if (!fn)
++        fn = (wceh_wfopen_t)(void *)GetProcAddressW(GetModuleHandleW(L"coredll.dll"), L"_wfopen");
++    return fn;
++}
++
++FILE *_wfopen(const wchar_t *path, const wchar_t *mode)
++{
++    wchar_t full[MAX_PATH * 2];
++    wceh_wfopen_t fn = wceh_real_wfopen();
++    if (!fn || !path || !mode) {
++        errno = EINVAL;
++        return NULL;
++    }
++    if (!wceh_fullpath_w(path, full, sizeof(full) / sizeof(full[0]))) {
++        errno = ENAMETOOLONG;
++        return NULL;
++    }
++    return fn(full, mode);
++}
++
++/* paths are UTF-8 */
++FILE *fopen(const char *path, const char *mode)
++{
++    wchar_t wpath[MAX_PATH * 2], wmode[16];
++    if (!path || !mode) {
++        errno = EINVAL;
++        return NULL;
++    }
++    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, MAX_PATH * 2) ||
++        !MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 16)) {
++        errno = ENAMETOOLONG;
++        return NULL;
++    }
++    return _wfopen(wpath, wmode);
++}
++
 +char *getcwd(char *buffer, int maxlen)
 +{
 +    wceh_cwd_init();
@@ -370,6 +501,36 @@ index 0000000..c0376db
 +        return 0;
 +    errno = EACCES;
 +    return -1;
++}
++
++/* C99 fmin/fmax: declared by the mingw32ce <math.h> but missing from
++   libmingwex.  A NaN argument yields the other argument.  */
++double fmin(double x, double y)
++{
++    if (x != x) return y;
++    if (y != y) return x;
++    return x < y ? x : y;
++}
++
++double fmax(double x, double y)
++{
++    if (x != x) return y;
++    if (y != y) return x;
++    return x > y ? x : y;
++}
++
++float fminf(float x, float y)
++{
++    if (x != x) return y;
++    if (y != y) return x;
++    return x < y ? x : y;
++}
++
++float fmaxf(float x, float y)
++{
++    if (x != x) return y;
++    if (y != y) return x;
++    return x > y ? x : y;
 +}
 diff --git a/include/direct.h b/include/direct.h
 new file mode 100644
@@ -625,10 +786,10 @@ index 0000000..d0d447d
 +#endif /* _WCEH_SIGNAL_H_ */
 diff --git a/w32shim.c b/w32shim.c
 new file mode 100644
-index 0000000..b31367e
+index 0000000..6402df7
 --- /dev/null
 +++ b/w32shim.c
-@@ -0,0 +1,603 @@
+@@ -0,0 +1,711 @@
 +/* w32shim.c -- generic Win32 API shims for Windows CE (mingw32ce).
 +   Provides small, self-contained implementations of desktop Win32
 +   functions that are missing from coredll, so that portable code
@@ -1167,6 +1328,114 @@ index 0000000..b31367e
 +        return 1;
 +    *(LONG *)expected = prev;
 +    return 0;
++}
++
++/* 1-byte atomics (std::atomic<bool>): there is no byte-sized Interlocked
++   API, so serialize them with a lock.  */
++static CRITICAL_SECTION wceh_atomic_cs;
++static LONG wceh_atomic_init = 0;
++
++static void wceh_atomic_lock(void)
++{
++    if (InterlockedCompareExchange(&wceh_atomic_init, 1, 0) == 0) {
++        InitializeCriticalSection(&wceh_atomic_cs);
++        InterlockedExchange(&wceh_atomic_init, 2);
++    }
++    while (wceh_atomic_init != 2)
++        Sleep(0);
++    EnterCriticalSection(&wceh_atomic_cs);
++}
++
++static void wceh_atomic_unlock(void)
++{
++    LeaveCriticalSection(&wceh_atomic_cs);
++}
++
++unsigned char __atomic_load_1(const volatile void *ptr, int memorder)
++{
++    unsigned char v;
++    (void)memorder;
++    wceh_atomic_lock();
++    v = *(const volatile unsigned char *)ptr;
++    wceh_atomic_unlock();
++    return v;
++}
++
++void __atomic_store_1(volatile void *ptr, unsigned char val, int memorder)
++{
++    (void)memorder;
++    wceh_atomic_lock();
++    *(volatile unsigned char *)ptr = val;
++    wceh_atomic_unlock();
++}
++
++unsigned char __atomic_exchange_1(volatile void *ptr, unsigned char val, int memorder)
++{
++    unsigned char old;
++    (void)memorder;
++    wceh_atomic_lock();
++    old = *(volatile unsigned char *)ptr;
++    *(volatile unsigned char *)ptr = val;
++    wceh_atomic_unlock();
++    return old;
++}
++
++int __atomic_compare_exchange_1(volatile void *ptr, void *expected,
++                                unsigned char desired, int weak,
++                                int success_mo, int failure_mo)
++{
++    int ok;
++    (void)weak; (void)success_mo; (void)failure_mo;
++    wceh_atomic_lock();
++    ok = *(volatile unsigned char *)ptr == *(unsigned char *)expected;
++    if (ok)
++        *(volatile unsigned char *)ptr = desired;
++    else
++        *(unsigned char *)expected = *(volatile unsigned char *)ptr;
++    wceh_atomic_unlock();
++    return ok;
++}
++
++/* Legacy __sync builtins, 4 bytes */
++unsigned __sync_fetch_and_add_4(volatile void *ptr, unsigned val)
++{
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, (LONG)val);
++}
++
++unsigned __sync_fetch_and_sub_4(volatile void *ptr, unsigned val)
++{
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, -(LONG)val);
++}
++
++unsigned __sync_add_and_fetch_4(volatile void *ptr, unsigned val)
++{
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, (LONG)val) + val;
++}
++
++unsigned __sync_sub_and_fetch_4(volatile void *ptr, unsigned val)
++{
++    return (unsigned)InterlockedExchangeAdd((LONG volatile *)ptr, -(LONG)val) - val;
++}
++
++unsigned __sync_val_compare_and_swap_4(volatile void *ptr, unsigned oldval, unsigned newval)
++{
++    return (unsigned)InterlockedCompareExchange((LONG volatile *)ptr, (LONG)newval, (LONG)oldval);
++}
++
++int __sync_bool_compare_and_swap_4(volatile void *ptr, unsigned oldval, unsigned newval)
++{
++    return (unsigned)InterlockedCompareExchange((LONG volatile *)ptr, (LONG)newval, (LONG)oldval) == oldval;
++}
++
++unsigned __sync_lock_test_and_set_4(volatile void *ptr, unsigned val)
++{
++    return (unsigned)InterlockedExchange((LONG volatile *)ptr, (LONG)val);
++}
++
++void __sync_synchronize(void)
++{
++    LONG dummy = 0;
++    InterlockedExchange(&dummy, 1);
 +}
 +
 +/* ---- console ------------------------------------------------------- */

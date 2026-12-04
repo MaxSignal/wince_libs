@@ -39,6 +39,25 @@ diff -ruN a/include/SDL_cpuinfo.h b/include/SDL_cpuinfo.h
  #      include <armintr.h>
  #      include <arm_neon.h>
  #      define __ARM_NEON 1 /* Set __ARM_NEON so that it can be used elsewhere, at compile time */
+diff -ruN a/include/SDL_thread.h b/include/SDL_thread.h
+--- a/include/SDL_thread.h
++++ b/include/SDL_thread.h
+@@ -118,6 +118,15 @@
+                     void * /*arg*/, unsigned, unsigned * /* threadID */);
+ typedef void (__cdecl * pfnSDL_CurrentEndThread) (unsigned code);
+ 
++#if defined(_WIN32_WCE) || defined(UNDER_CE)
++/* Windows CE has no _beginthreadex(); SDL then uses CreateThread() */
++#ifndef SDL_beginthread
++#define SDL_beginthread NULL
++#endif
++#ifndef SDL_endthread
++#define SDL_endthread NULL
++#endif
++#endif
+ #ifndef SDL_beginthread
+ #define SDL_beginthread _beginthreadex
+ #endif
 diff -ruN a/src/main/windows/SDL_windows_main.c b/src/main/windows/SDL_windows_main.c
 --- a/src/main/windows/SDL_windows_main.c
 +++ b/src/main/windows/SDL_windows_main.c
@@ -234,6 +253,21 @@ diff -ruN a/src/video/windows/SDL_windowsvideo.c b/src/video/windows/SDL_windows
  
  #if HAVE_DXGI_H
  #define CINTERFACE
+diff -ruN a/src/video/windows/SDL_windowsvideo.h b/src/video/windows/SDL_windowsvideo.h
+--- a/src/video/windows/SDL_windowsvideo.h
++++ b/src/video/windows/SDL_windowsvideo.h
+@@ -20,6 +20,11 @@
+ */
+ #include "../../SDL_internal.h"
+ 
++#if defined(UNDER_CE) && !defined(SDL_DISABLE_WINDOWS_IME)
++/* Windows CE has no usable IMM/TSF (ImmGetIMEFileNameA, CreateFontW...) */
++#define SDL_DISABLE_WINDOWS_IME 1
++#endif
++
+ #ifndef SDL_windowsvideo_h_
+ #define SDL_windowsvideo_h_
+ 
 diff -ruN a/src/video/windows/SDL_windowswindow.c b/src/video/windows/SDL_windowswindow.c
 --- a/src/video/windows/SDL_windowswindow.c
 +++ b/src/video/windows/SDL_windowswindow.c
@@ -291,3 +325,35 @@ diff -ruN a/src/video/windows/SDL_windowswindow.c b/src/video/windows/SDL_window
  }
  
  void WIN_HideWindow(_THIS, SDL_Window *window)
+@@ -940,6 +973,16 @@
+     SDL_Log("WIN_SetWindowFullscreen: %d", (int)fullscreen);
+ #endif
+ 
++#ifdef UNDER_CE
++    {
++        /* The Windows CE taskbar stays on top of everything else */
++        HWND taskbar = FindWindow(TEXT("HHTaskBar"), NULL);
++        if (taskbar) {
++            ShowWindow(taskbar, fullscreen ? SW_HIDE : SW_SHOW);
++        }
++    }
++#endif
++
+     if (SDL_ShouldAllowTopmost() && (window->flags & SDL_WINDOW_ALWAYS_ON_TOP)) {
+         top = HWND_TOPMOST;
+     } else {
+@@ -1152,6 +1195,14 @@
+ 
+ void WIN_DestroyWindow(_THIS, SDL_Window *window)
+ {
++#ifdef UNDER_CE
++    if (window->flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) {
++        HWND taskbar = FindWindow(TEXT("HHTaskBar"), NULL);
++        if (taskbar) {
++            ShowWindow(taskbar, SW_SHOW);
++        }
++    }
++#endif
+     if (window->shaper) {
+         SDL_ShapeData *shapedata = (SDL_ShapeData *)window->shaper->driverdata;
+         if (shapedata) {

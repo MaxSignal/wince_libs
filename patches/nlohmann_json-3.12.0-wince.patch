@@ -1,0 +1,108 @@
+diff --git a/include/nlohmann/detail/input/lexer.hpp b/include/nlohmann/detail/input/lexer.hpp
+index 2b4e80a..5729dac 100644
+--- a/include/nlohmann/detail/input/lexer.hpp
++++ b/include/nlohmann/detail/input/lexer.hpp
+@@ -10,6 +10,17 @@
+ 
+ #include <array> // array
+ #include <clocale> // localeconv
++#ifdef UNDER_CE
++// The mingw32ce <clocale>/<cerrno> are empty; take the C headers
++// (wincehelper provides usable <locale.h> and <errno.h>).
++#include <locale.h>
++#include <errno.h>
++namespace std
++{
++using ::lconv;
++using ::localeconv;
++}
++#endif
+ #include <cstddef> // size_t
+ #include <cstdio> // snprintf
+ #include <cstdlib> // strtof, strtod, strtold, strtoll, strtoull
+diff --git a/include/nlohmann/detail/json_pointer.hpp b/include/nlohmann/detail/json_pointer.hpp
+index 1f76497..1f7fbbb 100644
+--- a/include/nlohmann/detail/json_pointer.hpp
++++ b/include/nlohmann/detail/json_pointer.hpp
+@@ -11,6 +11,9 @@
+ #include <algorithm> // all_of
+ #include <cctype> // isdigit
+ #include <cerrno> // errno, ERANGE
++#ifdef UNDER_CE
++#include <errno.h> // the mingw32ce <cerrno> is empty
++#endif
+ #include <cstdlib> // strtoull
+ #ifndef JSON_NO_IO
+     #include <iosfwd> // ostream
+diff --git a/include/nlohmann/detail/output/serializer.hpp b/include/nlohmann/detail/output/serializer.hpp
+index 3137f3c..404b409 100644
+--- a/include/nlohmann/detail/output/serializer.hpp
++++ b/include/nlohmann/detail/output/serializer.hpp
+@@ -12,6 +12,17 @@
+ #include <algorithm> // reverse, remove, fill, find, none_of
+ #include <array> // array
+ #include <clocale> // localeconv, lconv
++#ifdef UNDER_CE
++// The mingw32ce <clocale>/<cerrno> are empty; take the C headers
++// (wincehelper provides usable <locale.h> and <errno.h>).
++#include <locale.h>
++#include <errno.h>
++namespace std
++{
++using ::lconv;
++using ::localeconv;
++}
++#endif
+ #include <cmath> // labs, isfinite, isnan, signbit
+ #include <cstddef> // size_t, ptrdiff_t
+ #include <cstdint> // uint8_t
+diff --git a/single_include/nlohmann/json.hpp b/single_include/nlohmann/json.hpp
+index 82d69f7..48b44e1 100644
+--- a/single_include/nlohmann/json.hpp
++++ b/single_include/nlohmann/json.hpp
+@@ -7028,6 +7028,17 @@ NLOHMANN_JSON_NAMESPACE_END
+ 
+ #include <array> // array
+ #include <clocale> // localeconv
++#ifdef UNDER_CE
++// The mingw32ce <clocale>/<cerrno> are empty; take the C headers
++// (wincehelper provides usable <locale.h> and <errno.h>).
++#include <locale.h>
++#include <errno.h>
++namespace std
++{
++using ::lconv;
++using ::localeconv;
++}
++#endif
+ #include <cstddef> // size_t
+ #include <cstdio> // snprintf
+ #include <cstdlib> // strtof, strtod, strtold, strtoll, strtoull
+@@ -14510,6 +14521,9 @@ NLOHMANN_JSON_NAMESPACE_END
+ #include <algorithm> // all_of
+ #include <cctype> // isdigit
+ #include <cerrno> // errno, ERANGE
++#ifdef UNDER_CE
++#include <errno.h> // the mingw32ce <cerrno> is empty
++#endif
+ #include <cstdlib> // strtoull
+ #ifndef JSON_NO_IO
+     #include <iosfwd> // ostream
+@@ -17606,6 +17620,17 @@ NLOHMANN_JSON_NAMESPACE_END
+ #include <algorithm> // reverse, remove, fill, find, none_of
+ #include <array> // array
+ #include <clocale> // localeconv, lconv
++#ifdef UNDER_CE
++// The mingw32ce <clocale>/<cerrno> are empty; take the C headers
++// (wincehelper provides usable <locale.h> and <errno.h>).
++#include <locale.h>
++#include <errno.h>
++namespace std
++{
++using ::lconv;
++using ::localeconv;
++}
++#endif
+ #include <cmath> // labs, isfinite, isnan, signbit
+ #include <cstddef> // size_t, ptrdiff_t
+ #include <cstdint> // uint8_t

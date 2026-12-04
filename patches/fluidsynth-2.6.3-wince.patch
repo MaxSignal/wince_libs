@@ -1,0 +1,104 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a09108f..0325140 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -134,6 +134,12 @@ set(CMAKE_CXX_STANDARD 11)
+ # whether to use gnu extensions
+ set(CMAKE_C_EXTENSIONS ON)
+ set(CMAKE_CXX_EXTENSIONS OFF)
++if(WINCE)
++  # mingw32ce hides C99 functions such as atoll from strict ISO C++
++  set(CMAKE_CXX_EXTENSIONS ON)
++  # fluid_audio_convert.cpp uses std::clamp
++  set(CMAKE_CXX_STANDARD 17)
++endif()
+ 
+ # Compile with position independent code if the user requested a shared lib, i.e. no PIC if static requested.
+ # This is cmakes default behavior, but here it's explicitly required due to the use of libfluidsynth-OBJ as object library,
+@@ -339,6 +345,11 @@ if ( WIN32 OR CYGWIN )
+     set ( WINDOWS_LIBS "${WINDOWS_LIBS};ole32;ksuser" ) # ksuser because of KSDATAFORMAT_SUBTYPE_PCM
+     set ( WASAPI_SUPPORT 1 )
+   endif ()
++
++  if ( WINCE )
++    # errno, strerror and fmin come from wincehelper on mingw32ce
++    set ( WINDOWS_LIBS "${WINDOWS_LIBS};wincehelper" )
++  endif ()
+ endif ( WIN32 OR CYGWIN )
+ 
+ if ( WIN32 )
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index ae92b6f..7a41fdc 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -599,7 +599,7 @@ if ( TARGET PipeWire::PipeWire AND PIPEWIRE_SUPPORT ) # because pw_init() etc.
+     target_link_libraries ( fluidsynth PRIVATE PipeWire::PipeWire )
+ endif()
+ 
+-if ( MINGW AND enable-unicode )
++if ( MINGW AND enable-unicode AND NOT WINCE )
+     target_link_options( fluidsynth PRIVATE -municode )
+ endif()
+ 
+diff --git a/src/fluidsynth.c b/src/fluidsynth.c
+index a70ccc0..e32f4b0 100644
+--- a/src/fluidsynth.c
++++ b/src/fluidsynth.c
+@@ -351,7 +351,7 @@ static void load_and_execute_config_file(fluid_cmd_handler_t *cmd_handler, const
+     15)create the audio driver (i.e synthesis thread) and a synchronous user
+        shell if interactive.
+  */
+-#if defined(_WIN32) && defined(_UNICODE)
++#if defined(_WIN32) && defined(_UNICODE) && !defined(_WIN32_WCE)
+ int wmain(int argc, wchar_t **wargv)
+ #else
+ int main(int argc, char **argv)
+@@ -382,7 +382,7 @@ int main(int argc, char **argv)
+     int fast_render = 0;
+     static const char optchars[] = "+a:b:C:c:dE:f:F:G:g:hijK:L:lm:nO:o:p:QqR:r:sT:Vvz:";
+ 
+-#if defined(_WIN32) && defined(_UNICODE)
++#if defined(_WIN32) && defined(_UNICODE) && !defined(_WIN32_WCE)
+ // WC_ERR_INVALID_CHARS is only supported on Windows Vista and newer. To support older Windows, our only chance is to use zero for this flag.
+ #ifndef WC_ERR_INVALID_CHARS
+ #define WC_ERR_INVALID_CHARS 0
+@@ -836,7 +836,7 @@ int main(int argc, char **argv)
+         goto cleanup;
+     }
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(_WIN32_WCE)
+     SetPriorityClass(GetCurrentProcess(), REALTIME_PRIORITY_CLASS);
+ #endif
+ 
+@@ -1192,7 +1192,7 @@ cleanup:
+     delete_fluid_synth(synth);
+     delete_fluid_settings(settings);
+ 
+-#if defined(_WIN32) && defined(_UNICODE)
++#if defined(_WIN32) && defined(_UNICODE) && !defined(_WIN32_WCE)
+     if (argv != NULL)
+     {
+         for (i = 0; i < argc; ++i)
+diff --git a/src/utils/fluid_sys.c b/src/utils/fluid_sys.c
+index fa2276b..6de5a89 100644
+--- a/src/utils/fluid_sys.c
++++ b/src/utils/fluid_sys.c
+@@ -1785,7 +1785,7 @@ FILE* fluid_file_open(const char* path, const char** errMsg)
+ 
+ fluid_long_long_t fluid_file_tell(FILE* f)
+ {
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(_WIN32_WCE)
+     // On Windows, long is only a 32 bit integer. Thus ftell() does not support to handle files >2GiB.
+     // We should use _ftelli64() in this case, however its availability depends on MS CRT and might not be
+     // available on WindowsXP, Win98, etc.
+@@ -1845,7 +1845,7 @@ int fluid_file_seek(FILE *fd, fluid_long_long_t ofs, int whence)
+     }
+ #endif
+ 
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(_WIN32_WCE)
+ #define FLUID_FSEEK(_f,_n,_set)      _fseeki64(_f,_n,_set)
+ #else
+ #define FLUID_FSEEK(_f,_n,_set)      fseek(_f,_n,_set)

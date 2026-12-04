@@ -1,0 +1,46 @@
+diff --git a/src/depackers/depacker.c b/src/depackers/depacker.c
+index 5492127..ef667d5 100644
+--- a/src/depackers/depacker.c
++++ b/src/depackers/depacker.c
+@@ -28,7 +28,7 @@
+ #include "../tempfile.h"
+ #include "xfnmatch.h"
+ 
+-#if defined(_WIN32 ) && !LIBXMP_UWP
++#if defined(_WIN32 ) && !LIBXMP_UWP && !defined(UNDER_CE)
+ /* Note: The _popen function returns an invalid file opaque, if
+  * used in a Windows program, that will cause the program to hang
+  * indefinitely. _popen works properly in a Console application.
+diff --git a/src/depackers/ptpopen.c b/src/depackers/ptpopen.c
+index 89708c7..8d3065e 100644
+--- a/src/depackers/ptpopen.c
++++ b/src/depackers/ptpopen.c
+@@ -14,7 +14,7 @@
+ 
+ #include "../common.h"
+ 
+-#if defined(_WIN32 ) && !LIBXMP_UWP
++#if defined(_WIN32 ) && !LIBXMP_UWP && !defined(UNDER_CE)
+ 
+ #include "ptpopen.h"
+ 
+diff --git a/src/filetype.c b/src/filetype.c
+index 7277372..8da359f 100644
+--- a/src/filetype.c
++++ b/src/filetype.c
+@@ -32,7 +32,15 @@
+ 
+ int libxmp_get_filetype (const char *path)
+ {
++#ifdef UNDER_CE
++	/* Windows CE has no ANSI file APIs */
++	WCHAR wpath[MAX_PATH];
++	DWORD result = (DWORD)(-1);
++	if (MultiByteToWideChar(CP_ACP, 0, path, -1, wpath, MAX_PATH) > 0)
++	    result = GetFileAttributesW(wpath);
++#else
+ 	DWORD result = GetFileAttributesA(path);
++#endif
+ 	if (result == (DWORD)(-1)) {
+ 	    errno = ENOENT;
+ 	    return XMP_FILETYPE_NONE;

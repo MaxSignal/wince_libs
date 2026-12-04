@@ -1,0 +1,70 @@
+diff --git a/src/physfs_platform_windows.c b/src/physfs_platform_windows.c
+index 652300c..fc340d1 100644
+--- a/src/physfs_platform_windows.c
++++ b/src/physfs_platform_windows.c
+@@ -23,7 +23,23 @@
+ #define WIN32_LEAN_AND_MEAN 1
+ #include <windows.h>
+ 
+-#ifndef PHYSFS_PLATFORM_WINRT
++#ifdef UNDER_CE
++/* Windows CE: no CD-ROM notification, no user profiles, and a <shlobj.h>
++   that does not compile in C; declare what is needed here. */
++#define PHYSFS_NO_CDROM_SUPPORT 1
++#ifndef CSIDL_APPDATA
++#define CSIDL_APPDATA 0x001a
++#endif
++#ifndef CSIDL_PERSONAL
++#define CSIDL_PERSONAL 0x0005
++#endif
++#ifndef CSIDL_FLAG_CREATE
++#define CSIDL_FLAG_CREATE 0
++#endif
++BOOL WINAPI SHGetSpecialFolderPathW(HWND, LPWSTR, int, BOOL);
++#define SHGetFolderPathW(hwnd, csidl, tok, flags, path) \
++    (SHGetSpecialFolderPathW((hwnd), (path), (csidl), TRUE) ? S_OK : E_FAIL)
++#elif !defined(PHYSFS_PLATFORM_WINRT)
+ #include <userenv.h>
+ #include <shlobj.h>
+ #endif
+@@ -421,7 +437,7 @@ void __PHYSFS_platformDetectAvailableCDs(PHYSFS_StringCallback cb, void *data)
+     detectAvailableCDs(cb, data);
+ } /* __PHYSFS_platformDetectAvailableCDs */
+ 
+-#ifdef PHYSFS_PLATFORM_WINRT
++#if defined(PHYSFS_PLATFORM_WINRT) || defined(UNDER_CE)
+ static char *calcDirAppendSep(const WCHAR *wdir)
+ {
+     size_t len;
+@@ -549,6 +565,11 @@ char *__PHYSFS_platformCalcUserDir(void)
+ {
+ #ifdef PHYSFS_PLATFORM_WINRT
+     return calcDirAppendSep((const WCHAR *) __PHYSFS_winrtCalcPrefDir());
++#elif defined(UNDER_CE)
++    WCHAR path[MAX_PATH];
++    if (!SHGetSpecialFolderPathW(NULL, path, CSIDL_PERSONAL, TRUE))
++        wcscpy(path, L"\\My Documents");
++    return calcDirAppendSep(path);
+ #else
+     typedef BOOL (WINAPI *fnGetUserProfDirW)(HANDLE, LPWSTR, LPDWORD);
+     fnGetUserProfDirW pGetDir = NULL;
+@@ -959,12 +980,19 @@ static int isSymlink(const WCHAR *wpath, const DWORD attr)
+     if ((attr & PHYSFS_FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+         return 0;  /* not a reparse point? Definitely not a symlink. */
+ 
++#ifdef UNDER_CE
++    (void) w32dw;
++    (void) h;
++    return 0;  /* no symlinks on CE */
++#else
++
+     h = winFindFirstFileW(wpath, &w32dw);
+     if (h == INVALID_HANDLE_VALUE)
+         return 0;  /* ...maybe the file just vanished...? */
+ 
+     FindClose(h);
+     return (w32dw.dwReserved0 == PHYSFS_IO_REPARSE_TAG_SYMLINK);
++#endif
+ } /* isSymlink */
+ 
+ 

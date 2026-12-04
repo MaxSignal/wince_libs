@@ -21,7 +21,8 @@ To build only some components::
   /path/to/build.sh --components=sdl2,liblcf
 
 Host requirements: bash, make, cmake, pkg-config, git, curl or wget,
-unzip, patch, and a native C/C++ compiler (for the ICU tools).
+unzip, patch, autoconf, a native C/C++ compiler (for the ICU tools) and
+Ruby 2.2 or later (to cross-build Ruby).
 
 Libraries
 =========
@@ -46,8 +47,21 @@ ICU             60.3      icu4c-60.3-wince.patch
 ICU data        60        
 inih            r58
 lhasa           0.5.0
+libxmp          4.7.4     libxmp-4.7.4-wince.patch
+nlohmann_json   3.12.0    nlohmann_json-3.12.0-wince.patch
+FluidSynth      2.6.3     fluidsynth-2.6.3-wince.patch
 SDL2            2.32.10   SDL2-2.32.10-wince.patch
 liblcf          0.8.1
+PhysFS          3.2.0     physfs-3.2.0-wince.patch
+libiconv        1.18
+uchardet        0.0.8     uchardet-0.0.8-wince.patch
+SDL2_image      2.8.8
+SDL2_ttf        2.24.0
+SDL2_sound      2.0.4
+libtheora       1.2.0
+theoraplay      ec1aad1
+Ruby            3.1.3     ruby-3.1.3-mkxp-z.patch,
+                          ruby-3.1.3-wince.patch
 ==============  ========  =========================================
 
 Using the libraries
