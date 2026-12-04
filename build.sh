@@ -760,7 +760,8 @@ build_ruby()
 	env -u CC -u CXX -u AR -u RANLIB -u STRIP -u CPPFLAGS -u LDFLAGS -u LIBS \
 	    -u PKG_CONFIG -u PKG_CONFIG_LIBDIR \
 	    ${SRC_DIR}/ruby-native/configure --prefix=${OBJ_DIR}/ruby-native/install \
-	    --disable-install-doc --disable-rubygems --disable-jit-support
+	    --disable-install-doc --disable-rubygems --disable-jit-support \
+        CFLAGS="-O2 -std=gnu17"
 	env -u CC -u CXX -u AR -u RANLIB -u STRIP -u CPPFLAGS -u LDFLAGS -u LIBS \
 	    make ${PARALLELISM}
 	env -u CC -u CXX -u AR -u RANLIB -u STRIP -u CPPFLAGS -u LDFLAGS -u LIBS \
