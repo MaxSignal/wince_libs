@@ -222,6 +222,45 @@ diff -ruN a/src/video/windows/SDL_windowsevents.c b/src/video/windows/SDL_window
      }
  #endif /*!defined(__XBOXONE__) && !defined(__XBOXSERIES__)*/
  
+diff -ruN a/src/video/windows/SDL_windowsframebuffer.c b/src/video/windows/SDL_windowsframebuffer.c
+--- a/src/video/windows/SDL_windowsframebuffer.c
++++ b/src/video/windows/SDL_windowsframebuffer.c
+@@ -30,7 +30,9 @@
+     SDL_bool isstack;
+     size_t size;
+     LPBITMAPINFO info;
++#ifndef UNDER_CE
+     HBITMAP hbm;
++#endif
+     int w, h;
+ 
+     SDL_GetWindowSizeInPixels(window, &w, &h);
+@@ -53,11 +55,25 @@
+     SDL_memset(info, 0, size);
+     info->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+ 
++#ifdef UNDER_CE
++    /* No GetDIBits on Windows CE. A DIB in the screen format makes BitBlt a
++       plain copy; with any other format GDI converts every pixel. */
++    if (GetDeviceCaps(data->hdc, BITSPIXEL) * GetDeviceCaps(data->hdc, PLANES) == 16) {
++        Uint32 *masks = (Uint32 *)((Uint8 *)info + sizeof(BITMAPINFOHEADER));
++        info->bmiHeader.biPlanes = 1;
++        info->bmiHeader.biBitCount = 16;
++        info->bmiHeader.biCompression = BI_BITFIELDS;
++        masks[0] = 0xF800;
++        masks[1] = 0x07E0;
++        masks[2] = 0x001F;
++    }
++#else
+     /* The second call to GetDIBits() fills in the bitfields */
+     hbm = CreateCompatibleBitmap(data->hdc, 1, 1);
+     GetDIBits(data->hdc, hbm, 0, 0, NULL, info, DIB_RGB_COLORS);
+     GetDIBits(data->hdc, hbm, 0, 0, NULL, info, DIB_RGB_COLORS);
+     DeleteObject(hbm);
++#endif
+ 
+     *format = SDL_PIXELFORMAT_UNKNOWN;
+     if (info->bmiHeader.biCompression == BI_BITFIELDS) {
 diff -ruN a/src/video/windows/SDL_windowsvideo.c b/src/video/windows/SDL_windowsvideo.c
 --- a/src/video/windows/SDL_windowsvideo.c
 +++ b/src/video/windows/SDL_windowsvideo.c
