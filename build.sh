@@ -51,6 +51,10 @@ LIBSAMPLERATE_VERSION=0.2.2
 LIBSAMPLERATE_URL=https://github.com/libsndfile/libsamplerate/releases/download/${LIBSAMPLERATE_VERSION}/libsamplerate-${LIBSAMPLERATE_VERSION}.tar.xz
 LIBSAMPLERATE_SHA256=3258da280511d24b49d6b08615bbe824d0cacc9842b0e4caf11c52cf2b043893
 
+SPEEXDSP_VERSION=1.2.1
+SPEEXDSP_URL=https://downloads.xiph.org/releases/speex/speexdsp-${SPEEXDSP_VERSION}.tar.gz
+SPEEXDSP_SHA256=8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d
+
 OPUS_VERSION=1.5.2
 OPUS_URL=https://github.com/xiph/opus/releases/download/v${OPUS_VERSION}/opus-${OPUS_VERSION}.tar.gz
 OPUS_SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
@@ -137,7 +141,7 @@ RUBY_SHA256=5ea498a35f4cd15875200a52dde42b6eb179e1264e17d78732c3a57cd1c6ab9e
 # The list of components, in build order.  There's a build_FOO
 # function for each of these components
 COMPONENTS=( wincehelper zlib libpng expat fmt pixman freetype libogg libvorbis
-             libsamplerate opus opusfile mpg123 icu inih lhasa libxmp
+             libsamplerate speexdsp opus opusfile mpg123 icu inih lhasa libxmp
              nlohmann_json fluidsynth sdl2 liblcf
              physfs libiconv uchardet sdl2_image sdl2_ttf sdl2_sound
              libtheora theoraplay ruby )
@@ -444,6 +448,18 @@ build_libvorbis()
     make -C lib install
     make -C include install
     make install-pkgconfigDATA
+}
+
+build_speexdsp()
+{
+    unpack speexdsp ${SPEEXDSP_URL} ${SPEEXDSP_SHA256}
+    mkdir -p ${OBJ_DIR}/speexdsp && cd ${OBJ_DIR}/speexdsp
+    # fixed point: the CPU has no FPU.  EasyRPG Player prefers speexdsp
+    # over libsamplerate (floating point only) as its resampler.
+    ${SRC_DIR}/speexdsp/configure ${CROSS_CONFIGURE} --enable-fixed-point \
+	--disable-examples --disable-neon
+    make ${PARALLELISM}
+    make install
 }
 
 build_libsamplerate()

@@ -40,6 +40,7 @@ freetype        2.13.3    freetype-2.13.3-wince.patch
 libogg          1.3.6
 libvorbis       1.3.7
 libsamplerate   0.2.2
+speexdsp        1.2.1
 opus            1.5.2
 opusfile        0.12
 mpg123          1.32.10   mpg123-1.32.10-wince.patch
